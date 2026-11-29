@@ -1,7 +1,7 @@
 "use strict";
 
 // HTTP routes for web & phishing protection. Same guards as the shield and USB routes. A check can
-// write a log entry, so it needs a signed-in account or the admin token, like every change.
+// write a log entry, so it needs a signed-in account or the admin token. Members may check links; settings stay owner-only.
 
 const { httpError } = require("../shield/config");
 const { createGuards } = require("../shield/routes");
@@ -30,7 +30,7 @@ function registerWebRoutes(app, { web, isAllowedOrigin }) {
   app.post(
     "/api/web/check",
     handle(async (req, res) => {
-      const caller = requireMutation(req);
+      const caller = requireMutation(req, { allowMember: true });
       const url = (req.body || {}).url;
       if (typeof url !== "string") throw httpError("Send the link as text in url.", 400);
 

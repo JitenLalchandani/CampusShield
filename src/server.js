@@ -44,6 +44,8 @@ const { createUsbService } = require("./usb/service");
 const { registerUsbRoutes } = require("./usb/routes");
 const { createWebService } = require("./web/service");
 const { registerWebRoutes } = require("./web/routes");
+const { createBaselineLimiter } = require("./rateLimit");
+const { mergeProtectionChecks } = require("./posture");
 
 function platformLabel(platform) {
   return PLATFORM_LABELS[platform] || platform || "Unknown";
@@ -282,19 +284,7 @@ function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOpt
   // device that has real checks gets it; nothing is invented for a device that was never audited.
   async function withShieldCheck(checks) {
     await Promise.all([shield.ready, usb.ready, web.ready]);
-    const next = [
-      ...checks.filter(check => check.id !== "ransomware-shield" && check.id !== "usb-autoscan" && check.id !== "web-protection"),
-      shield.postureCheck(),
-      usb.postureCheck(),
-      web.postureCheck()
-    ];
-    const posture = scoreFindings(next);
-
-    return {
-      checks: next,
-      postureScore: posture.score,
-      summary: { passed: posture.passed, attention: posture.attention, unverified: posture.unverified }
-    };
+    return mergeProtectionChecks(checks, { shield, usb, web }, scoreFindings);
   }
 
   // Keeps the host device score in sync with posture findings and open threats.
@@ -670,30 +660,7 @@ function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOpt
   });
 
   // Baseline limit for reads and settings changes; action routes keep their own limiters.
-  const baselineHits = new Map();
-  app.use(["/api/shield", "/api/usb", "/api/web"], (req, res, next) => {
-    if (req.method !== "GET" && req.method !== "PATCH") return next();
-
-    const now = Date.now();
-    const windowMs = 60_000;
-    const key = req.socket?.remoteAddress || "unknown";
-    let entry = baselineHits.get(key);
-
-    if (!entry || now - entry.start >= windowMs) {
-      if (baselineHits.size > 1000) {
-        for (const [k, v] of baselineHits) if (now - v.start >= windowMs) baselineHits.delete(k);
-      }
-      entry = { start: now, count: 0 };
-      baselineHits.set(key, entry);
-    }
-
-    if (++entry.count > 120) {
-      res.setHeader("Retry-After", String(Math.ceil((entry.start + windowMs - now) / 1000)));
-      return res.status(429).json({ error: "Too many requests. Try again in a minute." });
-    }
-
-    return next();
-  });
+  app.use(["/api/shield", "/api/usb", "/api/web"], createBaselineLimiter());
 
   registerShieldRoutes(app, { shield, isAllowedOrigin });
   registerUsbRoutes(app, { usb, isAllowedOrigin });

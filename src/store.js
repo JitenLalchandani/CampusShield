@@ -40,16 +40,38 @@ function byTimeDesc(a, b) {
   return Date.parse(b.time || 0) - Date.parse(a.time || 0);
 }
 
+const isPlain = value => value && typeof value === "object" && !Array.isArray(value);
+
+// Nested objects merge key by key; arrays and scalars replace.
+function deepMerge(base, patch) {
+  const out = { ...base };
+  for (const [key, value] of Object.entries(patch || {})) {
+    out[key] = isPlain(value) && isPlain(out[key]) ? deepMerge(out[key], value) : value;
+  }
+  return out;
+}
+
+// Same rule for MongoDB: turn nested objects into dotted $set paths.
+function flattenPatch(patch, prefix = "", out = {}) {
+  for (const [key, value] of Object.entries(patch || {})) {
+    const path = prefix + key;
+    if (isPlain(value) && Object.keys(value).length) flattenPatch(value, `${path}.`, out);
+    else out[path] = value;
+  }
+  return out;
+}
+
 async function createStore({ mongoUri, dataDir, onFallback }) {
   if (mongoUri) {
-    const mongo = createMongoStore(mongoUri);
+    let mongo;
 
     try {
+      mongo = createMongoStore(mongoUri);
       await mongo.init();
       return mongo;
     } catch (error) {
       try {
-        await mongo.close?.();
+        await mongo?.close?.();
       } catch {
         // Nothing useful to do if a half-open client will not close.
       }
@@ -497,7 +519,7 @@ function createJsonStore(dir) {
       },
       async save(patch) {
         await load();
-        state.settings = { ...state.settings, ...copy(patch) };
+        state.settings = deepMerge(state.settings, copy(patch));
         await persist();
         return copy(state.settings);
       },
@@ -954,7 +976,7 @@ function createMongoStore(uri) {
       async save(patch) {
         await settings.updateOne(
           { _id: "scanner" },
-          { $set: patch },
+          { $set: flattenPatch(patch) },
           { upsert: true }
         );
         return this.get();
@@ -1000,7 +1022,7 @@ function createMongoStore(uri) {
       async update(id, patch) {
         const result = await users.findOneAndUpdate(
           { id },
-          { $set: patch },
+          { $set: flattenPatch(patch) },
           { returnDocument: "after" }
         );
         return result || null;
@@ -1032,7 +1054,7 @@ function createMongoStore(uri) {
       async update(id, patch) {
         const result = await sessions.findOneAndUpdate(
           { id },
-          { $set: patch },
+          { $set: flattenPatch(patch) },
           { returnDocument: "after" }
         );
         return result || null;
@@ -1062,4 +1084,4 @@ function createMongoStore(uri) {
   };
 }
 
-module.exports = { createStore, DuplicateIdError, DuplicateEmailError, DuplicateUsernameError };
+module.exports = { createStore, deepMerge, flattenPatch, DuplicateIdError, DuplicateEmailError, DuplicateUsernameError };

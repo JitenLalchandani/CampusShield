@@ -15,16 +15,17 @@ function isLoopback(address) {
 
 function createGuards(isAllowedOrigin) {
   // Who is calling, and whether they may change things. Returns null when they may not.
-  function identify(req) {
+  function identify(req, { allowMember = false } = {}) {
     const address = req.socket?.remoteAddress || "unknown";
     const remote = !isLoopback(address);
     let key = null;
 
-    // Only the account owner or the admin token may change things. Members and open-mode
-    // callers can read but never mutate.
-    if (req.apiRole === "member") return null;
+    // Owners and the admin token may change things. Members only where a route allows them.
+    // Open-mode callers on this computer need ALLOW_OPEN_MODE_MUTATION=1.
+    if (req.apiRole === "member" && !allowMember) return null;
     if (req.session?.id) key = `session:${req.session.id}`;
     else if (req.apiRole === "admin") key = "admin-token";
+    else if (req.apiRole === undefined && !remote && process.env.ALLOW_OPEN_MODE_MUTATION === "1") key = "local-open";
 
     if (!key) return null;
 
@@ -40,14 +41,14 @@ function createGuards(isAllowedOrigin) {
     }
   }
 
-  function requireMutation(req) {
+  function requireMutation(req, options) {
     const origin = req.headers.origin;
 
     if (origin && !(isAllowedOrigin(origin) || sameOrigin(origin, req))) {
       throw httpError("This request came from an origin that is not allowed.", 403);
     }
 
-    const caller = identify(req);
+    const caller = identify(req, options);
 
     if (!caller) {
       throw httpError(

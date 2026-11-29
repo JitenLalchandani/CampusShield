@@ -183,7 +183,12 @@ function createWebService({
     );
 
     const severity = result.verdict === "block" ? "high" : "medium";
-    const signals = result.signals.map(({ id, points, detail }) => ({ id, points, detail }));
+    // Only the hostname is stored: the text before an "@" is never persisted.
+    const signals = result.signals.map(({ id, points, detail }) => ({
+      id,
+      points,
+      detail: id === "userinfo" ? `Text before an "@" in the link can make it look like a different site. The real site is ${host}.` : detail
+    }));
 
     if (existing) {
       const updated = { ...existing, count: existing.count + 1, lastSeen: iso(), updatedAt: iso(), score: result.score, signals };
