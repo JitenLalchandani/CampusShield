@@ -669,6 +669,32 @@ function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOpt
     audit: entry => auditEntry(store, entry)
   });
 
+  // Baseline limit for reads and settings changes; action routes keep their own limiters.
+  const baselineHits = new Map();
+  app.use(["/api/shield", "/api/usb", "/api/web"], (req, res, next) => {
+    if (req.method !== "GET" && req.method !== "PATCH") return next();
+
+    const now = Date.now();
+    const windowMs = 60_000;
+    const key = req.socket?.remoteAddress || "unknown";
+    let entry = baselineHits.get(key);
+
+    if (!entry || now - entry.start >= windowMs) {
+      if (baselineHits.size > 1000) {
+        for (const [k, v] of baselineHits) if (now - v.start >= windowMs) baselineHits.delete(k);
+      }
+      entry = { start: now, count: 0 };
+      baselineHits.set(key, entry);
+    }
+
+    if (++entry.count > 120) {
+      res.setHeader("Retry-After", String(Math.ceil((entry.start + windowMs - now) / 1000)));
+      return res.status(429).json({ error: "Too many requests. Try again in a minute." });
+    }
+
+    return next();
+  });
+
   registerShieldRoutes(app, { shield, isAllowedOrigin });
   registerUsbRoutes(app, { usb, isAllowedOrigin });
   registerWebRoutes(app, { web, isAllowedOrigin });
@@ -1665,7 +1691,9 @@ async function start(options = {}) {
 
   const store = await createStore({
     mongoUri: process.env.MONGODB_URI,
-    dataDir
+    dataDir,
+    onFallback: error =>
+      console.warn(`MongoDB unavailable (${error.message}). Using the local JSON store instead.`)
   });
 
   const app = createApp({ store, dataDir });

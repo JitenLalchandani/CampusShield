@@ -20,9 +20,11 @@ function createGuards(isAllowedOrigin) {
     const remote = !isLoopback(address);
     let key = null;
 
+    // Only the account owner or the admin token may change things. Members and open-mode
+    // callers can read but never mutate.
+    if (req.apiRole === "member") return null;
     if (req.session?.id) key = `session:${req.session.id}`;
     else if (req.apiRole === "admin") key = "admin-token";
-    else if (req.apiRole === undefined && !remote) key = "local-open";
 
     if (!key) return null;
 
@@ -49,7 +51,7 @@ function createGuards(isAllowedOrigin) {
 
     if (!caller) {
       throw httpError(
-        "Sign in with an account or use the admin token to change the shield or contain an alert.",
+        "Only the account owner or the admin token can change protection settings or take actions.",
         403
       );
     }

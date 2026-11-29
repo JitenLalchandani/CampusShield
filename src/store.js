@@ -40,8 +40,25 @@ function byTimeDesc(a, b) {
   return Date.parse(b.time || 0) - Date.parse(a.time || 0);
 }
 
-async function createStore({ mongoUri, dataDir }) {
-  const store = mongoUri ? createMongoStore(mongoUri) : createJsonStore(dataDir);
+async function createStore({ mongoUri, dataDir, onFallback }) {
+  if (mongoUri) {
+    const mongo = createMongoStore(mongoUri);
+
+    try {
+      await mongo.init();
+      return mongo;
+    } catch (error) {
+      try {
+        await mongo.close?.();
+      } catch {
+        // Nothing useful to do if a half-open client will not close.
+      }
+
+      (onFallback || (() => {}))(error);
+    }
+  }
+
+  const store = createJsonStore(dataDir);
   await store.init();
   return store;
 }
