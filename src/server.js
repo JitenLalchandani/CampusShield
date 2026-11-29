@@ -44,6 +44,8 @@ const { createUsbService } = require("./usb/service");
 const { registerUsbRoutes } = require("./usb/routes");
 const { createWebService } = require("./web/service");
 const { registerWebRoutes } = require("./web/routes");
+const { createBaselineLimiter } = require("./rateLimit");
+const { mergeProtectionChecks } = require("./posture");
 
 function platformLabel(platform) {
   return PLATFORM_LABELS[platform] || platform || "Unknown";
@@ -282,19 +284,7 @@ function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOpt
   // device that has real checks gets it; nothing is invented for a device that was never audited.
   async function withShieldCheck(checks) {
     await Promise.all([shield.ready, usb.ready, web.ready]);
-    const next = [
-      ...checks.filter(check => check.id !== "ransomware-shield" && check.id !== "usb-autoscan" && check.id !== "web-protection"),
-      shield.postureCheck(),
-      usb.postureCheck(),
-      web.postureCheck()
-    ];
-    const posture = scoreFindings(next);
-
-    return {
-      checks: next,
-      postureScore: posture.score,
-      summary: { passed: posture.passed, attention: posture.attention, unverified: posture.unverified }
-    };
+    return mergeProtectionChecks(checks, { shield, usb, web }, scoreFindings);
   }
 
   // Keeps the host device score in sync with posture findings and open threats.
@@ -668,6 +658,9 @@ function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOpt
     store,
     audit: entry => auditEntry(store, entry)
   });
+
+  // Baseline limit for reads and settings changes; action routes keep their own limiters.
+  app.use(["/api/shield", "/api/usb", "/api/web"], createBaselineLimiter());
 
   registerShieldRoutes(app, { shield, isAllowedOrigin });
   registerUsbRoutes(app, { usb, isAllowedOrigin });
@@ -1665,7 +1658,9 @@ async function start(options = {}) {
 
   const store = await createStore({
     mongoUri: process.env.MONGODB_URI,
-    dataDir
+    dataDir,
+    onFallback: error =>
+      console.warn(`MongoDB unavailable (${error.message}). Using the local JSON store instead.`)
   });
 
   const app = createApp({ store, dataDir });

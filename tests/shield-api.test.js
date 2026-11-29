@@ -12,7 +12,12 @@ const test = require("node:test");
 const { createStore } = require("../src/store");
 const { createApp } = require("../src/server");
 
-async function withApp(run) {
+// Open mode (no tokens, no accounts) only allows mutation when ALLOW_OPEN_MODE_MUTATION=1.
+async function withApp(run, { openMutation = true } = {}) {
+  const previousFlag = process.env.ALLOW_OPEN_MODE_MUTATION;
+  if (openMutation) process.env.ALLOW_OPEN_MODE_MUTATION = "1";
+  else delete process.env.ALLOW_OPEN_MODE_MUTATION;
+
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-shield-api-"));
   const store = await createStore({ dataDir });
   const app = createApp({ store, dataDir });
@@ -33,6 +38,8 @@ async function withApp(run) {
   try {
     await run({ store, call });
   } finally {
+    if (previousFlag === undefined) delete process.env.ALLOW_OPEN_MODE_MUTATION;
+    else process.env.ALLOW_OPEN_MODE_MUTATION = previousFlag;
     server.close();
     app.locals.shield.close();
     await store.close();
@@ -137,3 +144,23 @@ test("web: check validates input, reads a link without logging while off, and gu
     assert.equal((await call("GET", "/api/web/events/nope")).status, 404);
     assert.equal((await call("POST", "/api/web/feed/refresh", {})).status, 409);
   }));
+
+test("open mode without ALLOW_OPEN_MODE_MUTATION: reads work, every mutation is 403", () =>
+  withApp(
+    async ({ store, call }) => {
+      await store.shieldAlerts.upsert(alert);
+
+      assert.equal((await call("GET", "/api/shield")).status, 200);
+      assert.equal((await call("PATCH", "/api/shield/settings", { allowRemoteContain: false })).status, 403);
+      assert.equal((await call("POST", "/api/web/check", { url: "https://example.com" })).status, 403);
+      assert.equal(
+        (await call("POST", "/api/shield/alerts/api-1/contain", { actions: ["stop-suspect"], confirm: true, confirmToken: "x" })).status,
+        403
+      );
+      assert.equal((await call("POST", "/api/shield/alerts/api-1/dismiss", { ignoreHours: 0 })).status, 403);
+
+      const still = await call("GET", "/api/shield/alerts/api-1");
+      assert.equal(still.json.alert.status, "open", "a refused request changes nothing");
+    },
+    { openMutation: false }
+  ));

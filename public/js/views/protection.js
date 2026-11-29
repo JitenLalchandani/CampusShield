@@ -733,13 +733,13 @@ function bind(root) {
     });
   });
 
-  root.querySelector("#linkToolForm")?.addEventListener("submit", event => {
+  root.querySelector("#linkToolForm")?.addEventListener("submit", async event => {
     event.preventDefault();
     const input = root.querySelector("#linkToolInput");
     const result = root.querySelector("#linkToolResult");
 
     try {
-      result.innerHTML = linkResult(inspectUrl(input.value));
+      result.innerHTML = linkResult(await inspectUrl(input.value));
     } catch (error) {
       result.innerHTML = `<p class="tool-error">${esc(error.message)}</p>`;
     }

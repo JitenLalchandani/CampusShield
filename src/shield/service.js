@@ -742,10 +742,10 @@ function createShieldService({
       await ready;
       const alert = await store.shieldAlerts.get(id);
       if (!alert) throw config.httpError("Alert not found.", 404);
-      if (alert.status === "dismissed") return { alert: view(alert) };
 
       const hours = Number(ignoreHours) || 0;
       if (hours < 0 || hours > 168) throw config.httpError("ignoreHours must be between 0 and 168.", 400);
+      if (alert.status === "dismissed") return { alert: view(alert) };
 
       alert.status = "dismissed";
       alert.dismissedAt = iso();
