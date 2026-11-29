@@ -8,8 +8,8 @@ const { promisify } = require("node:util");
 
 const execFileAsync = promisify(execFile);
 
-// 2026.12 added the ransomware-shield posture check; 2026.13 added usb-autoscan; 2026.14 adds web-protection. Older scores are not comparable.
-const RULES_VERSION = "2026.14";
+// 2026.12 added the ransomware-shield posture check; 2026.13 added usb-autoscan; 2026.14 added web-protection; 2026.15 adds network-monitor. Older scores are not comparable.
+const RULES_VERSION = "2026.15";
 const WEIGHT = { critical: 30, high: 18, medium: 10, low: 4, info: 0 };
 
 async function run(command, args = [], timeout = 8000) {

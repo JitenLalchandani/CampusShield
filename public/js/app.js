@@ -10,6 +10,7 @@ import * as threats from "./views/threats.js";
 import * as activity from "./views/activity.js";
 import * as coverage from "./views/coverage.js";
 import * as settings from "./views/settings.js";
+import * as network from "./views/network.js";
 
 const routes = {
   assistant: assistantView,
@@ -17,6 +18,7 @@ const routes = {
   threats,
   activity,
   coverage,
+  network,
   settings
 };
 

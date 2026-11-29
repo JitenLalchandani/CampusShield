@@ -7,6 +7,7 @@ const path = require("node:path");
 const SHIELD_ALERT_LIMIT = 200;
 const USB_EVENT_LIMIT = 200;
 const WEB_EVENT_LIMIT = 200;
+const NETWORK_EVENT_LIMIT = 200;
 
 class DuplicateIdError extends Error {
   constructor(id) {
@@ -97,6 +98,7 @@ function createJsonStore(dir) {
     shieldAlerts: [],
     usbEvents: [],
     webEvents: [],
+    networkEvents: [],
     settings: {},
     users: [],
     sessions: []
@@ -125,6 +127,7 @@ function createJsonStore(dir) {
           state.shieldAlerts = Array.isArray(parsed.shieldAlerts) ? parsed.shieldAlerts : [];
           state.usbEvents = Array.isArray(parsed.usbEvents) ? parsed.usbEvents : [];
           state.webEvents = Array.isArray(parsed.webEvents) ? parsed.webEvents : [];
+          state.networkEvents = Array.isArray(parsed.networkEvents) ? parsed.networkEvents : [];
           state.settings =
             parsed.settings && typeof parsed.settings === "object" && !Array.isArray(parsed.settings)
               ? parsed.settings
@@ -473,6 +476,56 @@ function createJsonStore(dir) {
       }
     },
 
+    networkEvents: {
+      async all(limit = NETWORK_EVENT_LIMIT) {
+        await load();
+        return state.networkEvents
+          .slice()
+          .sort((a, b) => Date.parse(b.startedAt || 0) - Date.parse(a.startedAt || 0))
+          .slice(0, limit)
+          .map(copy);
+      },
+      async get(id) {
+        await load();
+        return copy(state.networkEvents.find(event => event.id === id) || null);
+      },
+      async upsert(record) {
+        await load();
+        const index = state.networkEvents.findIndex(event => event.id === record.id);
+
+        if (index === -1) state.networkEvents.push(copy(record));
+        else state.networkEvents[index] = copy(record);
+
+        await persist();
+        return copy(record);
+      },
+      // Keeps only the newest `max` alerts. Returns how many were removed.
+      async prune(max = NETWORK_EVENT_LIMIT) {
+        await load();
+        if (state.networkEvents.length <= max) return 0;
+
+        const keep = new Set(
+          state.networkEvents
+            .slice()
+            .sort((a, b) => Date.parse(b.startedAt || 0) - Date.parse(a.startedAt || 0))
+            .slice(0, max)
+            .map(event => event.id)
+        );
+        const before = state.networkEvents.length;
+
+        state.networkEvents = state.networkEvents.filter(event => keep.has(event.id));
+        await persist();
+        return before - state.networkEvents.length;
+      },
+      async clear() {
+        await load();
+        const deleted = state.networkEvents.length;
+        state.networkEvents = [];
+        await persist();
+        return deleted;
+      }
+    },
+
     quarantine: {
       async all() {
         await load();
@@ -681,6 +734,7 @@ function createMongoStore(uri) {
   let shieldAlerts;
   let usbEvents;
   let webEvents;
+  let networkEvents;
   let settings;
   let users;
   let sessions;
@@ -707,6 +761,7 @@ function createMongoStore(uri) {
       shieldAlerts = db.collection("shieldAlerts");
       usbEvents = db.collection("usbEvents");
       webEvents = db.collection("webEvents");
+      networkEvents = db.collection("networkEvents");
       settings = db.collection("settings");
       users = db.collection("users");
       sessions = db.collection("sessions");
@@ -730,6 +785,9 @@ function createMongoStore(uri) {
         webEvents.createIndex({ id: 1 }, { unique: true }),
         webEvents.createIndex({ status: 1 }),
         webEvents.createIndex({ startedAt: -1 }),
+        networkEvents.createIndex({ id: 1 }, { unique: true }),
+        networkEvents.createIndex({ status: 1 }),
+        networkEvents.createIndex({ startedAt: -1 }),
         users.createIndex({ id: 1 }, { unique: true }),
         users.createIndex({ email: 1 }, { unique: true }),
         users.createIndex({ usernameLower: 1 }, { unique: true, sparse: true }),
@@ -937,6 +995,36 @@ function createMongoStore(uri) {
       },
       async clear() {
         const result = await webEvents.deleteMany({});
+        return result.deletedCount;
+      }
+    },
+
+    networkEvents: {
+      async all(limit = NETWORK_EVENT_LIMIT) {
+        return networkEvents.find({}, { projection: { _id: 0 } }).sort({ startedAt: -1 }).limit(limit).toArray();
+      },
+      async get(id) {
+        return networkEvents.findOne({ id }, { projection: { _id: 0 } });
+      },
+      async upsert(record) {
+        await networkEvents.updateOne({ id: record.id }, { $set: record }, { upsert: true });
+        return record;
+      },
+      // Keeps only the newest `max` alerts. Returns how many were removed.
+      async prune(max = NETWORK_EVENT_LIMIT) {
+        const stale = await networkEvents
+          .find({}, { projection: { _id: 0, id: 1 } })
+          .sort({ startedAt: -1 })
+          .skip(max)
+          .toArray();
+
+        if (!stale.length) return 0;
+
+        const result = await networkEvents.deleteMany({ id: { $in: stale.map(event => event.id) } });
+        return result.deletedCount;
+      },
+      async clear() {
+        const result = await networkEvents.deleteMany({});
         return result.deletedCount;
       }
     },

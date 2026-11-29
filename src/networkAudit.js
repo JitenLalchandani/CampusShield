@@ -2,6 +2,8 @@
 
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
+const net = require("node:net");
+const fs = require("node:fs/promises");
 
 const execFileAsync = promisify(execFile);
 
@@ -270,7 +272,36 @@ function parseTasklist(output) {
   return names;
 }
 
+// Every command this module may start. Nothing else can run through it, and no caller-supplied
+// text ever reaches a command line. All of them only read system state.
+const ALLOWED_COMMANDS = new Set(
+  [
+    ["lsof", "-nP", "-iTCP", "-sTCP:LISTEN"],
+    ["lsof", "-nP", "-iUDP"],
+    ["lsof", "-nP", "-iTCP", "-sTCP:ESTABLISHED"],
+    ["ss", "-lntu"],
+    ["ss", "-nt", "state", "established"],
+    ["netstat", "-ano", "-p", "tcp"],
+    ["netstat", "-ano", "-p", "udp"],
+    ["tasklist", "/FO", "CSV", "/NH"],
+    ["/usr/libexec/ApplicationFirewall/socketfilterfw", "--getglobalstate"],
+    ["netsh", "advfirewall", "show", "allprofiles", "state"],
+    ["ufw", "status"],
+    ["firewall-cmd", "--state"],
+    ["scutil", "--dns"],
+    ["powershell", "-NoProfile", "-NonInteractive", "-Command", "Get-DnsClientServerAddress -AddressFamily IPv4 | ForEach-Object { $_.ServerAddresses }"]
+  ].map(parts => parts.join("\0"))
+);
+
+function isAllowedCommand(command, args) {
+  return ALLOWED_COMMANDS.has([command, ...args].join("\0"));
+}
+
 async function run(command, args, timeout = COMMAND_TIMEOUT_MS) {
+  if (!isAllowedCommand(command, args)) {
+    return { ok: false, stdout: "", stderr: "", message: "That command is not on the read-only list." };
+  }
+
   try {
     const { stdout, stderr } = await execFileAsync(command, args, {
       timeout,
@@ -400,8 +431,264 @@ async function collectNetworkExposure({ runner = run } = {}) {
   return snapshot;
 }
 
+// ---- Phase 4: connections, firewall and DNS (all read-only) -------------------------------------
+
+const KNOWN_RESOLVERS = new Set([
+  "1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220",
+  "2606:4700:4700::1111", "2606:4700:4700::1001", "2001:4860:4860::8888", "2001:4860:4860::8844", "2620:fe::fe"
+]);
+
+// "loopback", "private" (home, office or link-local ranges) or "public". Text that is not an IP
+// address is "unknown" and never guessed.
+function classifyAddress(raw) {
+  let value = String(raw || "").trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "");
+  if (value.startsWith("::ffff:") && net.isIPv4(value.slice(7))) value = value.slice(7);
+
+  if (net.isIPv4(value)) {
+    const [a, b] = value.split(".").map(Number);
+    if (a === 127) return "loopback";
+    if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)) return "private";
+    if (a === 0 || a >= 224) return "unknown";
+    if (a === 100 && b >= 64 && b <= 127) return "private";
+    return "public";
+  }
+
+  if (net.isIPv6(value)) {
+    if (value === "::1") return "loopback";
+    if (value === "::") return "unknown";
+    if (/^f[cd]/.test(value) || /^fe[89ab]/.test(value)) return "private";
+    return "public";
+  }
+
+  return "unknown";
+}
+
+function splitPeer(raw) {
+  const value = String(raw || "").trim();
+  const colon = value.lastIndexOf(":");
+  if (colon === -1) return { address: "", port: 0 };
+  const port = Number(value.slice(colon + 1));
+  return { address: normalizeAddress(value.slice(0, colon)), port: Number.isInteger(port) ? port : 0 };
+}
+
+function toConnection({ process: name, pid, local, remote }) {
+  const l = splitPeer(local);
+  const r = splitPeer(remote);
+  if (!r.address || r.port <= 0) return null;
+
+  return {
+    process: name || null,
+    pid: Number.isInteger(pid) ? pid : null,
+    localAddress: l.address,
+    localPort: l.port,
+    remoteAddress: r.address,
+    remotePort: r.port,
+    remoteScope: classifyAddress(r.address)
+  };
+}
+
+// lsof -nP -iTCP -sTCP:ESTABLISHED
+// node 1234 user 23u IPv4 0x... 0t0 TCP 192.168.1.5:54321->93.184.216.34:443 (ESTABLISHED)
+function parseEstablishedLsof(output) {
+  const out = [];
+
+  for (const line of String(output || "").split(/\r?\n/)) {
+    const tokens = line.trim().split(/\s+/);
+    if (tokens.length < 9 || tokens[0] === "COMMAND" || !/\(ESTABLISHED\)/.test(line)) continue;
+
+    const index = tokens.indexOf("TCP");
+    const pair = tokens[index + 1];
+    if (index === -1 || !pair || !pair.includes("->")) continue;
+
+    const [local, remote] = pair.split("->");
+    const connection = toConnection({ process: tokens[0], pid: Number(tokens[1]), local, remote });
+    if (connection) out.push(connection);
+  }
+
+  return out;
+}
+
+// ss -nt state established
+// Recv-Q Send-Q Local Address:Port Peer Address:Port Process
+function parseEstablishedSs(output) {
+  const out = [];
+
+  for (const line of String(output || "").split(/\r?\n/)) {
+    const tokens = line.trim().split(/\s+/);
+    if (tokens.length < 4 || tokens[0] === "Recv-Q" || !/^\d+$/.test(tokens[0])) continue;
+
+    const match = line.match(/\(\("([^"]+)",pid=(\d+)/);
+    const connection = toConnection({
+      process: match ? match[1] : null,
+      pid: match ? Number(match[2]) : null,
+      local: tokens[2],
+      remote: tokens[3]
+    });
+    if (connection) out.push(connection);
+  }
+
+  return out;
+}
+
+// netstat -ano -p tcp
+//   TCP    192.168.1.5:54321    93.184.216.34:443    ESTABLISHED    1234
+function parseEstablishedNetstat(output, names = new Map()) {
+  const out = [];
+
+  for (const line of String(output || "").split(/\r?\n/)) {
+    const tokens = line.trim().split(/\s+/);
+    if (tokens.length < 5 || tokens[0].toUpperCase() !== "TCP" || tokens[3] !== "ESTABLISHED") continue;
+
+    const pid = Number(tokens[4]);
+    const connection = toConnection({ process: names.get(pid) || null, pid, local: tokens[1], remote: tokens[2] });
+    if (connection) out.push(connection);
+  }
+
+  return out;
+}
+
+function parseFirewall(platform, output) {
+  const text = String(output || "");
+
+  if (platform === "darwin") {
+    if (/\(State = [12]\)|is enabled/i.test(text)) return { known: true, on: true, detail: "The macOS application firewall is on." };
+    if (/\(State = 0\)|is disabled/i.test(text)) return { known: true, on: false, detail: "The macOS application firewall is off." };
+    return { known: false, on: null, detail: "The firewall state was not in the command output." };
+  }
+
+  if (platform === "win32") {
+    const states = [...text.matchAll(/^\s*State\s+(ON|OFF)\s*$/gim)].map(match => match[1].toUpperCase());
+    if (!states.length) return { known: false, on: null, detail: "The firewall state was not in the command output." };
+    const off = states.filter(state => state === "OFF").length;
+    return off === 0
+      ? { known: true, on: true, detail: "Windows Firewall is on for every profile." }
+      : { known: true, on: false, detail: `Windows Firewall is off for ${off} of ${states.length} profile${states.length === 1 ? "" : "s"}.` };
+  }
+
+  if (/^\s*Status:\s*active/im.test(text) || /^\s*running\s*$/im.test(text)) return { known: true, on: true, detail: "A Linux firewall (ufw or firewalld) is running." };
+  if (/^\s*Status:\s*inactive/im.test(text) || /^\s*not running\s*$/im.test(text)) return { known: true, on: false, detail: "The Linux firewall (ufw or firewalld) is not running." };
+  return { known: false, on: null, detail: "The firewall state was not in the command output." };
+}
+
+// scutil --dns ("nameserver[0] : 1.1.1.1"), /etc/resolv.conf ("nameserver 1.1.1.1") and plain
+// address-per-line output all reduce to a short list of valid IP addresses.
+function parseDnsServers(output) {
+  const found = [];
+
+  for (const raw of String(output || "").split(/\r?\n/)) {
+    const line = raw.replace(/#.*$/, "").trim();
+    const match = line.match(/^nameserver(?:\[\d+\])?\s*[: ]\s*(\S+)$/i) || line.match(/^(\S+)$/);
+    const value = match ? match[1].replace(/%.*$/, "") : "";
+    if (value && net.isIP(value) && !found.includes(value)) found.push(value);
+  }
+
+  return found.slice(0, 12);
+}
+
+function describeResolver(address) {
+  const scope = classifyAddress(address);
+  if (scope === "loopback" || scope === "private") return { address, kind: "local", note: "On this computer or your own network, such as a router." };
+  if (KNOWN_RESOLVERS.has(address)) return { address, kind: "known-public", note: "A well-known public resolver." };
+  return { address, kind: "other", note: "Not on the built-in list of well-known public resolvers. Internet providers and campus networks are normal here." };
+}
+
+const unreadable = (error, extra = {}) => ({ supported: false, readAt: new Date().toISOString(), error, ...extra });
+
+async function collectConnections({ runner = run, platform = process.platform } = {}) {
+  const readAt = new Date().toISOString();
+
+  if (platform === "win32") {
+    const [tcp, tasks] = await Promise.all([runner("netstat", ["-ano", "-p", "tcp"]), runner("tasklist", ["/FO", "CSV", "/NH"])]);
+    if (!tcp.ok) return unreadable(tcp.message || "netstat did not report any connections.", { connections: [] });
+    return { supported: true, readAt, error: null, connections: parseEstablishedNetstat(tcp.stdout, tasks.ok ? parseTasklist(tasks.stdout) : new Map()) };
+  }
+
+  const lsof = await runner("lsof", ["-nP", "-iTCP", "-sTCP:ESTABLISHED"]);
+  if (lsof.ok) return { supported: true, readAt, error: null, connections: parseEstablishedLsof(lsof.stdout) };
+
+  const ss = await runner("ss", ["-nt", "state", "established"]);
+  if (ss.ok) return { supported: true, readAt, error: null, connections: parseEstablishedSs(ss.stdout) };
+
+  return unreadable(lsof.message || ss.message || "Neither lsof nor ss could read connections.", { connections: [] });
+}
+
+async function collectFirewall({ runner = run, platform = process.platform } = {}) {
+  const readAt = new Date().toISOString();
+  const attempts =
+    platform === "darwin" ? [["/usr/libexec/ApplicationFirewall/socketfilterfw", ["--getglobalstate"]]]
+    : platform === "win32" ? [["netsh", ["advfirewall", "show", "allprofiles", "state"]]]
+    : [["ufw", ["status"]], ["firewall-cmd", ["--state"]]];
+
+  let last = "The firewall state could not be read on this host.";
+
+  for (const [command, args] of attempts) {
+    const result = await runner(command, args);
+    if (!result.ok) {
+      last = (result.stderr || result.message || last).split("\n")[0];
+      continue;
+    }
+
+    const parsed = parseFirewall(platform, result.stdout);
+    if (parsed.known) return { readAt, source: command.split("/").pop(), ...parsed };
+    last = parsed.detail;
+  }
+
+  return { readAt, known: false, on: null, source: null, detail: `Not checked: ${last}` };
+}
+
+async function collectDns({ runner = run, platform = process.platform, readFile = fs.readFile } = {}) {
+  const readAt = new Date().toISOString();
+  let text = "";
+
+  try {
+    if (platform === "darwin") {
+      const result = await runner("scutil", ["--dns"]);
+      if (!result.ok) throw new Error(result.message || "scutil failed.");
+      text = result.stdout;
+    } else if (platform === "win32") {
+      const result = await runner("powershell", ["-NoProfile", "-NonInteractive", "-Command", "Get-DnsClientServerAddress -AddressFamily IPv4 | ForEach-Object { $_.ServerAddresses }"]);
+      if (!result.ok) throw new Error(result.message || "PowerShell failed.");
+      text = result.stdout;
+    } else {
+      text = await readFile("/etc/resolv.conf", "utf8");
+    }
+  } catch (error) {
+    return { readAt, known: false, servers: [], error: `Not checked: ${error.message}` };
+  }
+
+  const servers = parseDnsServers(text).map(describeResolver);
+  return servers.length
+    ? { readAt, known: true, servers, error: null }
+    : { readAt, known: false, servers: [], error: "Not checked: no DNS servers were found in the system settings." };
+}
+
+// One read of everything Phase 4 needs. Each part fails on its own and says so.
+async function collectNetworkPosture(options = {}) {
+  const [exposure, connections, firewall, dns] = await Promise.all([
+    collectNetworkExposure(options),
+    collectConnections(options),
+    collectFirewall(options),
+    collectDns(options)
+  ]);
+
+  return { exposure, connections, firewall, dns };
+}
+
 module.exports = {
   collectNetworkExposure,
+  collectConnections,
+  collectFirewall,
+  collectDns,
+  collectNetworkPosture,
+  parseEstablishedLsof,
+  parseEstablishedSs,
+  parseEstablishedNetstat,
+  parseFirewall,
+  parseDnsServers,
+  classifyAddress,
+  isAllowedCommand,
+  ALLOWED_COMMANDS,
+  runReadOnly: run,
   parseLsof,
   parseSs,
   parseNetstat,

@@ -44,6 +44,8 @@ const { createUsbService } = require("./usb/service");
 const { registerUsbRoutes } = require("./usb/routes");
 const { createWebService } = require("./web/service");
 const { registerWebRoutes } = require("./web/routes");
+const { createNetworkService } = require("./network/service");
+const { registerNetworkRoutes } = require("./network/routes");
 const { createBaselineLimiter } = require("./rateLimit");
 const { mergeProtectionChecks } = require("./posture");
 
@@ -232,7 +234,7 @@ function protectionSummary(devices) {
   };
 }
 
-function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOptions = {} }) {
+function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOptions = {}, networkOptions = {} }) {
   const app = express();
   const version = require("../package.json").version;
   const scannerDataDir = dataDir || path.join(__dirname, "..", "data");
@@ -280,11 +282,21 @@ function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOpt
 
   app.locals.web = web;
 
+  // Network & firewall monitor. Read-only: it never connects to anything or changes a setting.
+  const network = createNetworkService({
+    store,
+    audit: entry => auditEntry(store, entry),
+    onChange: () => refreshHostDevice().catch(error => console.error("Score refresh failed:", error.message)),
+    ...networkOptions
+  });
+
+  app.locals.network = network;
+
   // Adds the current shield posture check to a list of device checks and rescores them. Only a
   // device that has real checks gets it; nothing is invented for a device that was never audited.
   async function withShieldCheck(checks) {
-    await Promise.all([shield.ready, usb.ready, web.ready]);
-    return mergeProtectionChecks(checks, { shield, usb, web }, scoreFindings);
+    await Promise.all([shield.ready, usb.ready, web.ready, network.ready]);
+    return mergeProtectionChecks(checks, { shield, usb, web, network }, scoreFindings);
   }
 
   // Keeps the host device score in sync with posture findings and open threats.
@@ -660,11 +672,12 @@ function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOpt
   });
 
   // Baseline limit for reads and settings changes; action routes keep their own limiters.
-  app.use(["/api/shield", "/api/usb", "/api/web"], createBaselineLimiter());
+  app.use(["/api/shield", "/api/usb", "/api/web", "/api/network"], createBaselineLimiter());
 
   registerShieldRoutes(app, { shield, isAllowedOrigin });
   registerUsbRoutes(app, { usb, isAllowedOrigin });
   registerWebRoutes(app, { web, isAllowedOrigin });
+  registerNetworkRoutes(app, { network, isAllowedOrigin });
 
   app.get("/api/health", async (_req, res) => {
     const scannerStatus = scanner.status();
@@ -1676,6 +1689,7 @@ async function start(options = {}) {
     app.locals.shield?.close();
     app.locals.usb?.close();
     app.locals.web?.close();
+    app.locals.network?.close();
   });
 
   const actualPort = server.address().port;

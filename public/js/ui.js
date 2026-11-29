@@ -36,7 +36,8 @@ const KIND_META = {
   admin: { icon: "admin", className: "admin" },
   shield: { icon: "shield", className: "device" },
   usb: { icon: "shield", className: "device" },
-  web: { icon: "shield", className: "device" }
+  web: { icon: "shield", className: "device" },
+  network: { icon: "shield", className: "device" }
 };
 
 export function esc(value) {
