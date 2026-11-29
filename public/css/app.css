@@ -4278,3 +4278,26 @@ body.auth-gate .tabbar {
   .web-event > .helper,
   .web-event > .btn { grid-column: 2; justify-self: start; }
 }
+
+/* Network & firewall monitor */
+.net-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.net-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+  .net-facts { grid-template-columns: 1fr; }
+}

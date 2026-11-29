@@ -361,7 +361,7 @@ Off by default. When on, CampusShield watches Documents, Desktop, Pictures, and 
 
 - **Contain** stops the suspect program and/or turns off network connections. The suspect is a best guess from open-file sampling (`lsof` on macOS and Linux; Sysinternals `handle.exe` on Windows only if it is already installed, never downloaded). It is labelled a suspect, not a culprit.
 - Network isolation records what it turned off, restores only that, and restores automatically after 30 minutes (5 to 240) unless you choose Keep isolated. A remote Contain can stop a program but turning the network off always needs approval on the protected computer.
-- Scoring: an open alert costs the critical weight (30) through the existing malware penalty and its 45-point cap. The posture check `ransomware-shield` costs 4 points when the shield is supported but off, and nothing when unsupported or unable to start. `RULES_VERSION` was 2026.12 when this shipped and is now 2026.14 (see Web & phishing links).
+- Scoring: an open alert costs the critical weight (30) through the existing malware penalty and its 45-point cap. The posture check `ransomware-shield` costs 4 points when the shield is supported but off, and nothing when unsupported or unable to start. `RULES_VERSION` was 2026.12 when this shipped.
 - API: `GET /api/shield`, `PATCH /api/shield/settings`, `GET /api/shield/alerts`, `GET /api/shield/alerts/:id` (issues a 60-second single-use confirmation), and `POST` `contain`, `undo`, `keep-isolated`, `dismiss`. Changes need a signed-in account or the admin token; the viewer token is read-only.
 - Limits: this is a heuristic on file changes, not a kernel driver. It can miss slow encryption, can be wrong about the program, and cannot stop damage already done. Windows and Linux paths are untested on real machines.
 
@@ -373,7 +373,7 @@ Off by default. When on, CampusShield lists removable drives every few seconds. 
 
 - Read-only: nothing on the drive is opened, run, or changed. Quarantine moves flagged files off the drive only when you confirm, and uses the existing quarantine so you can restore them.
 - Records: every drive gets an event with exactly what was checked (files read, skipped, unreadable, stopped early) and a status of clean, needs attention, incomplete, removed, or dismissed. A failed, cancelled, or unreadable check is "incomplete", never "clean".
-- Scoring: file-scanner threats are scored by the scanner as before. Autorun findings of medium or higher add one threat per open drive event through the same weights and 45-point cap. The posture check `usb-autoscan` costs 4 points when supported but off. `RULES_VERSION` was 2026.13 when this shipped and is now 2026.14.
+- Scoring: file-scanner threats are scored by the scanner as before. Autorun findings of medium or higher add one threat per open drive event through the same weights and 45-point cap. The posture check `usb-autoscan` costs 4 points when supported but off. `RULES_VERSION` was 2026.13 when this shipped.
 - API: `GET /api/usb`, `PATCH /api/usb/settings`, `GET /api/usb/events[/:id]`, `POST /api/usb/drives/:id/scan`, `POST /api/usb/drives/:id/ignore`, `POST /api/usb/events/:id/dismiss`, `POST /api/usb/events/:id/quarantine-all` (needs a 60-second single-use confirmation). Changes need a signed-in account or the admin token.
 - Limits: drives plugged in and out between polls can be missed; only the top of the drive is checked for autorun tricks; Windows drive detection has not been verified on a real machine.
 
@@ -385,9 +385,23 @@ A link checker, not a browser filter. Paste a link in Protection and CampusShiel
 - Brand lookalikes are judged against a short built-in list of about 20 well-known sites. A site not on it can still be flagged by the other signs.
 - Lists: your own block and allow lists (up to 200 each; your allow list wins). An optional feed you choose, https only, up to 1 MB, is the only source of known-bad domains; if a refresh fails the last good list is kept and the error is shown.
 - Privacy: off by default. Only the website name of a warned or blocked link is saved, never the path, query, or fragment. Clean checks are never logged. Nothing watches your browsing.
-- Scoring: warned or blocked links are not device threats and do not change the score. The posture check `web-protection` costs 4 points when off and nothing when on. `RULES_VERSION` is 2026.14.
+- Scoring: warned or blocked links are not device threats and do not change the score. The posture check `web-protection` costs 4 points when off and nothing when on. `RULES_VERSION` was 2026.14 when this shipped and is now 2026.15 (see Network & firewall monitor).
 - API: `GET /api/web`, `PATCH /api/web/settings`, `POST /api/web/check`, `POST /api/web/feed/refresh`, `GET /api/web/events[/:id]`, `POST /api/web/events/:id/dismiss`. Checks and changes need a signed-in account or the admin token; a check is limited to 30 a minute.
 - Limits: a new phishing site with a plain name will not be flagged, and an unusual real site can be. The registrable domain is a best guess from a short list of two-part endings.
+
+## Network & firewall monitor (opt-in)
+
+Reads the computer's own network state and flags what deserves a look. It never connects to anything, never looks inside traffic, never resolves names, and never changes the firewall or DNS.
+
+- Reads, with a fixed list of read-only commands (`lsof`, `ss`, `netstat`, `tasklist`, `socketfilterfw`, `netsh`, `ufw`, `firewall-cmd`, `scutil`, one PowerShell DNS query, and `/etc/resolv.conf`). Nothing from a request ever reaches a command line.
+- Alerts: a sensitive service reachable from the network (high when the firewall is known to be off), a clear-text FTP, Telnet, POP3 or IMAP connection to the internet, a connection to remote desktop, VNC, SMB or the Docker API on the internet, and one program connected to many internet addresses at once (your limit, 10 to 500). Each alert says the fact it rests on. It is a reason to look, not proof of an attack.
+- Posture facts, not alerts: whether the firewall is on and which DNS servers are set. The firewall is already scored by the device check on macOS and Windows, so it is not scored twice. What cannot be read is shown as "Not checked" with the reason.
+- Lifecycle: `open` or `dismissed`. A dismissed alert stays dismissed. An open alert whose cause is not seen at the next scan stays listed as "no longer seen" and stops counting toward the score.
+- Scans are manual unless you pick a timer (every 5 to 1440 minutes). A scan with the monitor off shows results but saves nothing. Up to 5 scans per 10 minutes per caller.
+- Privacy: off by default. An alert keeps only the program name, the remote address and port, and the local port. Addresses are never looked up by name.
+- Scoring: the posture check `network-monitor` costs 4 points when off, and 4, 10 or 18 points while open alerts are still being seen (the highest severity counts once). `RULES_VERSION` is 2026.15.
+- API: `GET /api/network`, `PATCH /api/network/settings`, `POST /api/network/scan`, `POST /api/network/alerts/:id/dismiss`. Reading needs a sign-in or token; changing, scanning and dismissing need the account owner or the admin token (members and the viewer token get 403; open mode needs `ALLOW_OPEN_MODE_MUTATION=1`).
+- Settings are stored under the key `networkMonitor`. The key `network` already holds the last socket snapshot used by the device check.
 
 ## Scoring rules
 
@@ -397,7 +411,7 @@ A link checker, not a browser filter. Paste a link in Protection and CampusShiel
 - 95+ **Protected**, 80+ **Good**, 60+ **Needs attention**, below 60 **At risk**.
 - The cross-device score is the mean of checked devices; linked devices join the mean only after
   their own check runs.
-- Rules version `2026.14` is returned by `/api/health` and `/api/protection`; the file scanner reports
+- Rules version `2026.15` is returned by `/api/health` and `/api/protection`; the file scanner reports
   its own engine and signature versions.
 
 ## Privacy
