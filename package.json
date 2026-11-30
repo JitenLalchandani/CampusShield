@@ -21,7 +21,9 @@
     "cap:android": "cap open android",
     "dist:mac": "electron-builder --mac",
     "dist:win": "electron-builder --win",
-    "dist:linux": "electron-builder --linux"
+    "dist:linux": "electron-builder --linux",
+    "docker:build": "docker build -t campusshield .",
+    "docker:up": "docker compose up --build"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.2",

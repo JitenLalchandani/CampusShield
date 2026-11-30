@@ -244,6 +244,24 @@ The API allows `capacitor://localhost`, `ionic://localhost`, and localhost origi
 shells; `CORS_ORIGIN` adds one extra origin. To reset the workspace, use **Settings → Clear all data**
 or `DELETE /api/events` (events, decisions, devices, scans, quarantined files, and audit history).
 
+## Run with Docker
+
+```bash
+docker compose up --build        # build and start on http://localhost:3000
+docker compose up -d --build     # same, in the background
+docker compose down              # stop (data stays in the named volume)
+
+docker build -t campusshield .   # build the image only
+docker run -p 3000:3000 -v campusshield-data:/data campusshield
+```
+
+- The image is a two-stage `node:22-alpine` build: production dependencies only (`npm ci --omit=dev`), runs as the non-root `node` user, and has a `HEALTHCHECK` on `/api/health`. The Flutter, Android, iOS, Electron and test folders are not copied in.
+- Data: the JSON store lives in `/data`, backed by the named volume `campusshield-data`, so it survives rebuilds. `MONGODB_URI` empty or unset means the JSON store starts at once, with no connection wait.
+- Settings: put `PORT` (host port), `CAMPUSSHIELD_API_TOKEN`, `CAMPUSSHIELD_VIEW_TOKEN`, `CORS_ORIGIN` or `MONGODB_URI` in a `.env` file next to `docker-compose.yml`. For MongoDB in Docker, uncomment the `mongo` service and run `docker compose --profile mongo up --build`.
+- Set `CAMPUSSHIELD_API_TOKEN` before exposing the port beyond your own computer. With no token and no account, anyone who can reach the server can read it.
+- A container sees itself, not your computer. Device checks, the ransomware shield, USB auto-scan and the network monitor describe the container, so run CampusShield directly on the computer you want to protect. Docker suits hosting the dashboard and API.
+- Speed: responses are compressed with Brotli or gzip, with no extra dependency. `index.html`, `sw.js` and the manifest always revalidate. Scripts and styles cache for 5 minutes, icons and fonts for a week.
+
 ## Desktop app (Electron)
 
 ```bash

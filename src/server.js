@@ -47,6 +47,8 @@ const { registerWebRoutes } = require("./web/routes");
 const { createNetworkService } = require("./network/service");
 const { registerNetworkRoutes } = require("./network/routes");
 const { createBaselineLimiter } = require("./rateLimit");
+const { createCompression } = require("./compress");
+const { setStaticHeaders } = require("./staticHeaders");
 const { mergeProtectionChecks } = require("./posture");
 
 function platformLabel(platform) {
@@ -236,6 +238,7 @@ function protectionSummary(devices) {
 
 function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOptions = {}, networkOptions = {} }) {
   const app = express();
+  app.use(createCompression());
   const version = require("../package.json").version;
   const scannerDataDir = dataDir || path.join(__dirname, "..", "data");
 
@@ -1636,16 +1639,11 @@ function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOpt
   }
 
   app.use(
-    express.static(PUBLIC_DIR, {
-      setHeaders(res, filePath) {
-        if (filePath.endsWith(".html") || filePath.endsWith("sw.js")) {
-          res.setHeader("Cache-Control", "no-cache");
-        }
-      }
-    })
+    express.static(PUBLIC_DIR, { setHeaders: setStaticHeaders })
   );
 
   app.get("*", (_req, res) => {
+    res.setHeader("Cache-Control", "no-cache");
     res.sendFile(path.join(PUBLIC_DIR, "index.html"));
   });
 

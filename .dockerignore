@@ -1,0 +1,43 @@
+# Dependencies are installed inside the image
+node_modules
+npm-debug.log*
+
+# Secrets and local configuration
+.env
+.env.*
+
+# Source control and editor files
+.git
+.gitignore
+.github
+.idea
+.vscode
+*.iml
+.DS_Store
+
+# Mobile, desktop and Flutter clients are not part of the server image
+flutter_app
+android
+ios
+electron
+capacitor.config.json
+build
+dist
+
+# Tests and documentation
+tests
+docs
+coverage
+*.md
+
+# Local runtime data, temp files and backups
+data
+.tmp
+tmp
+*.backup*
+*.log
+
+# Docker files themselves
+Dockerfile
+docker-compose*.yml
+.dockerignore
