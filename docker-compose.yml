@@ -1,0 +1,48 @@
+# docker compose up --build
+#
+# Data is stored as JSON in the named volume "campusshield-data", so it survives rebuilds.
+# Set tokens and other options in a .env file next to this file; Compose reads it automatically.
+
+services:
+  campusshield:
+    build: .
+    image: campusshield:latest
+    init: true
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      CAMPUSSHIELD_DATA_DIR: /data
+      # Empty means the local JSON store. Set it to use MongoDB instead.
+      MONGODB_URI: ${MONGODB_URI:-}
+      CAMPUSSHIELD_API_TOKEN: ${CAMPUSSHIELD_API_TOKEN:-}
+      CAMPUSSHIELD_VIEW_TOKEN: ${CAMPUSSHIELD_VIEW_TOKEN:-}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+    volumes:
+      - campusshield-data:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # The image defines a HEALTHCHECK on /api/health.
+
+  # Optional MongoDB. Run with:  docker compose --profile mongo up --build
+  # Then set MONGODB_URI=mongodb://mongo:27017/campusshield in .env.
+  #
+  # mongo:
+  #   image: mongo:7
+  #   profiles: ["mongo"]
+  #   restart: unless-stopped
+  #   volumes:
+  #     - campusshield-mongo:/data/db
+  #   healthcheck:
+  #     test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+  #     interval: 30s
+  #     timeout: 5s
+  #     retries: 5
+
+volumes:
+  campusshield-data:
+  # campusshield-mongo:

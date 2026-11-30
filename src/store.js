@@ -63,11 +63,15 @@ function flattenPatch(patch, prefix = "", out = {}) {
 }
 
 async function createStore({ mongoUri, dataDir, onFallback }) {
-  if (mongoUri) {
+  // An empty or blank MONGODB_URI means "no MongoDB": go straight to the JSON store without
+  // loading the driver or waiting for a connection timeout.
+  const uri = typeof mongoUri === "string" ? mongoUri.trim() : "";
+
+  if (uri) {
     let mongo;
 
     try {
-      mongo = createMongoStore(mongoUri);
+      mongo = createMongoStore(uri);
       await mongo.init();
       return mongo;
     } catch (error) {
