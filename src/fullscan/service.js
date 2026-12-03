@@ -58,6 +58,8 @@ function createFullScanService({
   drives = listRemovableDrives,
   platform = process.platform,
   killProcess = (pid, signal) => process.kill(pid, signal),
+  // Overrides for where "home" and "temp" are, so a test can point a scan at a sandbox.
+  scanEnv = {},
   auditChain = createAuditChain(dataDir)
 }) {
   let job = { id: null, status: "idle", mode: null, deviceType: null, scannedCount: 0, currentPath: null, findingsCount: 0, phase: null, startedAt: null, finishedAt: null, error: null };
@@ -115,7 +117,7 @@ function createFullScanService({
       if (!found.ok) notChecked.push({ id: "external-drives", title: "External and USB drives", reason: found.reason || "Drives could not be listed." });
     }
 
-    const plan = scanRootsFor({ mode, platform, drives: removable, customRoots });
+    const plan = scanRootsFor({ mode, platform, drives: removable, customRoots, ...scanEnv });
 
     job.phase = "files";
     const started = await scanner.startScan({ scope: "custom", targets: plan.roots, trigger: "fullscan" });

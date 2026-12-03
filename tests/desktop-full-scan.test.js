@@ -322,12 +322,19 @@ test("posture reuses the device audit and reports unchecked items honestly", asy
 });
 
 function build(dataDir, overrides = {}) {
+  // A sandbox "home" and "temp" inside the test folder, so the scan never reads the real machine.
+  const home = path.join(dataDir, "sandbox-home");
+  const tmp = path.join(dataDir, "sandbox-tmp");
+  fsSync.mkdirSync(home, { recursive: true });
+  fsSync.mkdirSync(tmp, { recursive: true });
+
   const scanner = createScannerService({ store: memoryStore(), dataDir, audit: async () => {}, onThreatsChanged: async () => {} });
   const killed = [];
   const service = createFullScanService({
     scanner,
     dataDir,
     platform: "linux",
+    scanEnv: { home, tmp, env: {} },
     drives: async () => ({ ok: true, drives: [], reason: null }),
     processes: async () => ({ supported: true, processes: [], error: null }),
     collectNetwork: async () => ({ connections: { supported: true, list: [] }, listeners: { supported: true, list: [] }, firewall: { known: true, on: true }, dns: { known: true, servers: [] } }),
