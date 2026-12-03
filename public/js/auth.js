@@ -5,26 +5,27 @@ import {
   setApiBase,
   setSessionToken
 } from "./api.js";
+import { detectDeviceType, deviceSelectHtml } from "./device.js";
 import { esc, icon } from "./ui.js";
 
 export async function fetchAuthStatus() {
   return api("/api/auth/status");
 }
 
-export async function createAccount({ name, username, email, password }) {
+export async function createAccount({ name, username, email, password, deviceType }) {
   const result = await api("/api/auth/signup", {
     method: "POST",
-    body: { name, username, email, password }
+    body: { name, username, email, password, deviceType }
   });
 
   setSessionToken(result.token);
   return result;
 }
 
-export async function signIn({ identifier, password }) {
+export async function signIn({ identifier, password, deviceType }) {
   const result = await api("/api/auth/login", {
     method: "POST",
-    body: { identifier, password }
+    body: { identifier, password, deviceType }
   });
 
   setSessionToken(result.token);
@@ -115,6 +116,12 @@ export function renderAuthGate(root, { status = null, error = "", onSignedIn }) 
               minlength="10" placeholder="At least 10 characters" required>
           </label>
 
+          ${deviceSelectHtml({
+            id: "authDevice",
+            selected: detectDeviceType(),
+            help: "Pre-selected from this device. Change it if you are protecting a different one."
+          })}
+
           <details class="auth-server" ${base ? "open" : ""}>
             <summary>Server address</summary>
             <label class="field" style="margin-top:10px">
@@ -185,6 +192,14 @@ export function renderAuthGate(root, { status = null, error = "", onSignedIn }) 
       return;
     }
 
+    const deviceType = form.querySelector("#authDevice")?.value || "";
+
+    if (!deviceType) {
+      showError("Choose the type of device you are protecting.");
+      form.querySelector("#authDevice")?.focus();
+      return;
+    }
+
     if (!identifier) {
       showError(signup ? "Enter the email for this account." : "Enter your email or username.");
       return;
@@ -205,8 +220,8 @@ export function renderAuthGate(root, { status = null, error = "", onSignedIn }) 
 
     try {
       const result = signup
-        ? await createAccount({ name, username, email: identifier, password })
-        : await signIn({ identifier, password });
+        ? await createAccount({ name, username, email: identifier, password, deviceType })
+        : await signIn({ identifier, password, deviceType });
       onSignedIn(result);
     } catch (failure) {
       submit.disabled = false;

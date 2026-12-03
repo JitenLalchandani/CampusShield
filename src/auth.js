@@ -2,6 +2,8 @@
 
 const crypto = require("node:crypto");
 
+const { capabilitiesFor, normalizeDeviceName, normalizeDeviceType, readDeviceFields } = require("./device/profile");
+
 const SESSION_COOKIE = "cs_session";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const SESSION_TOUCH_MS = 60 * 60 * 1000;
@@ -154,7 +156,9 @@ function publicUser(user) {
     name: user.name,
     role: user.role,
     createdAt: user.createdAt || null,
-    lastLoginAt: user.lastLoginAt || null
+    lastLoginAt: user.lastLoginAt || null,
+    deviceType: normalizeDeviceType(user.deviceType),
+    deviceName: normalizeDeviceName(user.deviceName)
   };
 }
 
@@ -291,10 +295,12 @@ function registerAuthRoutes(app, { store, audit, limiter = createLoginLimiter() 
       const name = normalizeName(req.body?.name);
       const username = validateUsername(req.body?.username);
       const password = validatePassword(req.body?.password);
+      const device = readDeviceFields(req.body);
       const { salt, hash } = await hashPassword(password);
       const now = new Date().toISOString();
 
       const user = {
+        ...device,
         id: crypto.randomUUID(),
         email,
         name,
@@ -350,12 +356,15 @@ function registerAuthRoutes(app, { store, audit, limiter = createLoginLimiter() 
 
       limiter.succeed(limitKey);
 
+      // The device picker on the sign-in form is part of the login, so a bad value is rejected only
+      // after the password check and never reveals whether the account exists.
+      const device = readDeviceFields(req.body);
       const lastLoginAt = new Date().toISOString();
-      await store.users.update(user.id, { lastLoginAt });
+      await store.users.update(user.id, { lastLoginAt, ...device });
       const session = await startSession(req, res, user);
 
       return res.json({
-        user: publicUser({ ...user, lastLoginAt }),
+        user: publicUser({ ...user, ...device, lastLoginAt }),
         token: session.token,
         expiresAt: session.expiresAt
       });
@@ -383,6 +392,39 @@ function registerAuthRoutes(app, { store, audit, limiter = createLoginLimiter() 
   app.get("/api/auth/me", async (req, res, next) => {
     try {
       return res.json({ user: publicUser(await requireUser(req)) });
+    } catch (error) {
+      return sendAuthError(res, error, next);
+    }
+  });
+
+  // The signed-in person's profile and what CampusShield can do for their device.
+  app.get("/api/me", async (req, res, next) => {
+    try {
+      const user = publicUser(await requireUser(req));
+      return res.json({ user, deviceType: user.deviceType, deviceName: user.deviceName, capabilities: capabilitiesFor(user.deviceType) });
+    } catch (error) {
+      return sendAuthError(res, error, next);
+    }
+  });
+
+  app.patch("/api/me/device", async (req, res, next) => {
+    try {
+      const user = await requireUser(req);
+      const device = readDeviceFields(req.body);
+
+      if (!device.deviceType && device.deviceName === undefined) {
+        throw authError("Send a deviceType, a deviceName, or both.");
+      }
+
+      const patch = {};
+      if (device.deviceType) patch.deviceType = device.deviceType;
+      if (device.deviceName !== undefined) patch.deviceName = device.deviceName;
+
+      const updated = (await store.users.update(user.id, patch)) || { ...user, ...patch };
+      await log({ kind: "auth", message: `Device profile set to ${updated.deviceType || "none"} for ${user.email}` });
+
+      const view = publicUser(updated);
+      return res.json({ user: view, deviceType: view.deviceType, deviceName: view.deviceName, capabilities: capabilitiesFor(view.deviceType) });
     } catch (error) {
       return sendAuthError(res, error, next);
     }

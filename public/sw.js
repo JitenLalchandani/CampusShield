@@ -1,4 +1,4 @@
-const VERSION = "campusshield-v17";
+const VERSION = "campusshield-v18";
 
 const SHELL = [
   "/",
@@ -21,6 +21,8 @@ const SHELL = [
   "/js/views/usb.js",
   "/js/views/web.js",
   "/js/views/network.js",
+  "/js/views/devicescan.js",
+  "/js/device.js",
   "/manifest.webmanifest",
   "/icons/icon-192.png",
   "/icons/icon-512.png",

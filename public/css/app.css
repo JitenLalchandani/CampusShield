@@ -4301,3 +4301,59 @@ body.auth-gate .tabbar {
 @media (max-width: 560px) {
   .net-facts { grid-template-columns: 1fr; }
 }
+
+/* Device scan, device badge and consent dialog */
+.device-badge { gap: 6px; cursor: pointer; }
+.device-badge select {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  max-width: 150px;
+  cursor: pointer;
+}
+.device-badge select:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; border-radius: 6px; }
+.device-badge-icon { display: inline-flex; width: 16px; height: 16px; color: var(--cyan); }
+.device-badge-icon svg { width: 16px; height: 16px; }
+
+.ds-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.ds-modes { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 8px; }
+.ds-progress, .ds-verdict, .ds-tabs + .card { margin-bottom: 14px; }
+.ds-progress { border-color: var(--cyan); }
+.ds-path { overflow-wrap: anywhere; word-break: break-all; }
+.ds-verdict { display: grid; grid-template-columns: 1fr auto; gap: 8px 20px; border-left: 4px solid var(--line); }
+.ds-verdict[data-tone="ok"] { border-left-color: var(--green); }
+.ds-verdict[data-tone="warn"] { border-left-color: var(--amber); }
+.ds-verdict[data-tone="bad"] { border-left-color: var(--red); }
+.ds-score { text-align: right; }
+.ds-score strong { display: block; font-size: 34px; line-height: 1; }
+.ds-coverage { grid-column: 1 / -1; margin: 0; padding-left: 18px; }
+.ds-review-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.ds-review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.web-event.ds-finding { grid-template-columns: auto auto 1fr auto; align-items: start; }
+.web-event.ds-finding.ds-q { grid-template-columns: auto 1fr; }
+.ds-spacer { width: 16px; }
+.ds-steps { margin-top: 6px; color: var(--muted); font-size: 13px; }
+.ds-steps ol { margin: 6px 0 0; padding-left: 20px; }
+
+.ds-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(3, 7, 15, 0.72);
+}
+.ds-dialog { width: min(640px, 100%); max-height: 88vh; overflow: auto; background: var(--panel); }
+.ds-group { margin: 14px 0; }
+.ds-group ul { margin: 8px 0 0; padding-left: 18px; max-height: 180px; overflow: auto; font-size: 12px; }
+.ds-check { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0; font-size: 14px; }
+.ds-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+
+@media (max-width: 720px) {
+  .ds-verdict { grid-template-columns: 1fr; }
+  .ds-score { text-align: left; }
+  .web-event.ds-finding { grid-template-columns: auto 1fr; }
+  .device-badge select { max-width: 110px; }
+}

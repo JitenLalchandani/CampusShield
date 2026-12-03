@@ -16,6 +16,7 @@
     "flutter:web": "cd flutter_app && flutter build web --release --base-href /app/",
     "flutter:analyze": "cd flutter_app && flutter analyze",
     "electron": "electron .",
+    "electron:start": "electron .",
     "cap:sync": "cap sync",
     "cap:ios": "cap open ios",
     "cap:android": "cap open android",

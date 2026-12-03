@@ -265,7 +265,7 @@ docker run -p 3000:3000 -v campusshield-data:/data campusshield
 ## Desktop app (Electron)
 
 ```bash
-npm run electron     # run unpackaged
+npm run electron:start   # run the native desktop app (same as npm run electron)
 npm run dist:mac     # build dist/CampusShield-1.0.0-arm64.dmg
 npm run dist:win     # Windows installer
 npm run dist:linux   # AppImage
@@ -274,6 +274,18 @@ npm run dist:linux   # AppImage
 The desktop app keeps data in the OS app-data directory
 (`~/Library/Application Support/CampusShield/data` on macOS). Builds are unsigned: macOS Gatekeeper
 warns until the app is signed with a Developer ID certificate and notarized.
+
+The app starts the server on `127.0.0.1` and generates a random token for every launch. The token
+reaches only the app window, through `electron/preload.js` (`contextIsolation: true`, `nodeIntegration:
+false`), and is sent as `X-CampusShield-App`. A request that carries it from this computer may scan and
+clean without `ALLOW_OPEN_MODE_MUTATION=1`; the same request from another machine, or without the token,
+gets 403. Signed-in accounts still follow the normal owner and member rules.
+
+**macOS Full Disk Access.** macOS blocks reads of Mail, Messages, Safari data and similar folders until you
+allow it. Open System Settings, then Privacy & Security, then Full Disk Access, add CampusShield (or the
+terminal you start `npm run electron:start` from), and restart it. Without it the scan still runs and the
+result says how many folders were denied, so a "Device Safe" verdict is never claimed for files that could
+not be read.
 
 ### Flutter application
 
@@ -328,6 +340,8 @@ is configured. For LAN development over plain HTTP:
 | `POST` | `/api/auth/signup` | `{"name":"…","username":"…","email":"…","password":"…"}` — first account becomes owner; returns a session |
 | `POST` | `/api/auth/login` | `{"identifier":"…","password":"…"}` — username or e-mail; returns a session and sets the session cookie |
 | `POST` | `/api/auth/logout` | Ends the current session |
+| `GET` | `/api/me` | The signed-in profile with `deviceType`, `deviceName` and device capabilities |
+| `PATCH` | `/api/me/device` | `{"deviceType":"macos|windows|linux|android|ios","deviceName":"…"}` — signup and login also accept `deviceType` |
 | `GET` | `/api/auth/me` | The signed-in user for the current session |
 | `POST` | `/api/assistant/suggest` | Stored facts plus recommended next steps; optional `{"ai":{…}}` adds AI explanations |
 | `POST` | `/api/assistant/chat` | `{"message":"…","history":[…]}` — answers from stored facts, optionally phrased by AI |
@@ -420,6 +434,19 @@ Reads the computer's own network state and flags what deserves a look. It never 
 - Scoring: the posture check `network-monitor` costs 4 points when off, and 4, 10 or 18 points while open alerts are still being seen (the highest severity counts once). `RULES_VERSION` is 2026.15.
 - API: `GET /api/network`, `PATCH /api/network/settings`, `POST /api/network/scan`, `POST /api/network/alerts/:id/dismiss`. Reading needs a sign-in or token; changing, scanning and dismissing need the account owner or the admin token (members and the viewer token get 403; open mode needs `ALLOW_OPEN_MODE_MUTATION=1`).
 - Settings are stored under the key `networkMonitor`. The key `network` already holds the last socket snapshot used by the device check.
+
+## Device profile, full-device scan and clean-up
+
+Pick the device you are protecting when you create the account or sign in (the form pre-selects it from
+the desktop app's operating system, or from the browser). The device badge in the header switches it at
+any time; `PATCH /api/me/device` saves it, and `GET /api/me` returns it with what that device supports.
+
+- **Mac, Windows PC, Linux computer:** the **Device scan** page runs a Quick or Full scan of this computer. Quick covers Downloads, Desktop, temporary folders and startup folders. Full adds the home folder, installed applications, external drives and startup folders. `/System`, `/dev`, `/proc`, `/sys` and `C:\Windows\WinSxS` are skipped on purpose, and folders that deny access are counted instead of stopping the scan. The scan also looks at running programs (only those running from Downloads or temp folders, deleted from disk, or already flagged), network connections (the Phase 4 analyser), and OS settings: FileVault, SIP and Gatekeeper on macOS; BitLocker and Defender on Windows; ufw or firewalld, home-folder permissions and SSH key permissions on Linux. The verdict is `safe`, `at_risk` or `critical`, with a 0-100 score and a list of what was not checked and why.
+- **Android and iOS:** CampusShield runs on a computer and cannot read a phone's files, apps or settings. These device types get a guided checklist (Play Protect, unknown-source installs, permissions, device admin apps and uninstalling unfamiliar apps on Android; updates, profiles, App Privacy Report and Wi-Fi on iOS). Every item says "Not checked", and the verdict is `unverified`, never safe.
+- **Nothing is changed by a scan.** Every finding lists its `id`, `category`, `targetPath` or `pid`, `severity`, `reason`, `evidence` and allowed actions. **Clean Selected** opens a consent dialog with the exact paths and programs. `POST /api/remediate` needs `confirmed: true` (the boolean, not the string), `findingIds` and `action` (`quarantine`, `delete`, `kill_process` or `dismiss`). Quarantine moves the file to a locked folder with execute permission removed and keeps its original path and SHA-256. A running flagged file is stopped first only when `terminateRunning: true` is also sent, and only if the pid still belongs to that program. Restore and permanent delete work from the Quarantine Manager (`action: "restore"` or `"permanent_delete"` with `quarantineIds`). Windows quarantine relies on the folder location rather than ACL changes.
+- **Audit log.** Every approved change is appended to `remediation-audit.jsonl` in the data folder. Each line includes the hash of the line before it, so `GET /api/remediate/audit` can show whether an earlier entry was edited or removed.
+- **API:** `GET /api/fullscan`, `POST /api/fullscan/start` (`{"mode":"quick"|"full"}`), `GET /api/fullscan/progress` (`status`, `scannedCount`, `currentPath`, `findingsCount`), `GET /api/fullscan/result`, `POST /api/fullscan/cancel`, `GET /api/fullscan/quarantine`, `POST /api/remediate`, `GET /api/remediate/audit`. Starting a scan and changing anything need the account owner, the admin token or the local desktop app (members and the viewer token get 403). A device type that is a different desktop OS from the host returns 409.
+- **Limits:** results are kept in memory, so restart the app and scan again before cleaning. Process checks list only what the OS lets this user read.
 
 ## Scoring rules
 

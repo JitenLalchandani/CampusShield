@@ -99,6 +99,7 @@ export async function api(path, options = {}) {
       Accept: "application/json",
       ...(session ? { Authorization: `Bearer ${session}` } : {}),
       ...(token ? { "X-Api-Token": token } : {}),
+      ...(window.campusshieldDesktop?.appToken ? { "X-CampusShield-App": window.campusshieldDesktop.appToken } : {}),
       ...(options.headers || {})
     }
   };

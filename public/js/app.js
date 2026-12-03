@@ -11,6 +11,8 @@ import * as activity from "./views/activity.js";
 import * as coverage from "./views/coverage.js";
 import * as settings from "./views/settings.js";
 import * as network from "./views/network.js";
+import * as devicescan from "./views/devicescan.js";
+import { DEVICE_OPTIONS, deviceLabel, saveDevice } from "./device.js";
 
 const routes = {
   assistant: assistantView,
@@ -18,6 +20,7 @@ const routes = {
   threats,
   activity,
   coverage,
+  devicescan,
   network,
   settings
 };
@@ -283,8 +286,38 @@ function initialsFor(name, email) {
   return (parts[0][0] + parts[1][0]).toUpperCase();
 }
 
+function paintDeviceBadge() {
+  const badge = document.getElementById("deviceBadge");
+  const select = document.getElementById("deviceSwitcher");
+
+  if (!badge || !select) return;
+
+  badge.hidden = !signedUser;
+  if (!signedUser) return;
+
+  const current = signedUser.deviceType || "";
+  select.innerHTML =
+    (current ? "" : `<option value="" selected disabled>Choose device</option>`) +
+    DEVICE_OPTIONS.map(item => `<option value="${item.value}" ${item.value === current ? "selected" : ""}>${item.label}</option>`).join("");
+  badge.title = `Protecting: ${deviceLabel(current)}. Switch it here.`;
+}
+
+async function switchDevice(deviceType) {
+  try {
+    const result = await saveDevice({ deviceType });
+    signedUser = { ...signedUser, ...result.user };
+    paintDeviceBadge();
+    await renderRoute({ silent: true });
+  } catch (error) {
+    paintDeviceBadge();
+    toast(error.message || "Could not change the device type.", { type: "error" });
+  }
+}
+
 function paintAccount() {
   const pill = document.getElementById("accountPill");
+
+  paintDeviceBadge();
 
   if (!pill) return;
 
@@ -382,6 +415,10 @@ function init() {
   });
 
   document.getElementById("deviceCheckBtn")?.addEventListener("click", runDeviceCheck);
+
+  document.getElementById("deviceSwitcher")?.addEventListener("change", event => {
+    if (event.target.value) switchDevice(event.target.value);
+  });
 
   document.getElementById("accountPill")?.addEventListener("click", () => {
     location.hash = "#/settings";
