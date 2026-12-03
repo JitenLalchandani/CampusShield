@@ -5,6 +5,24 @@ const path = require("node:path");
 
 // Ransomware shield alerts kept per store; the oldest are pruned beyond this.
 const SHIELD_ALERT_LIMIT = 200;
+// Scan history and full-device results keep the newest 50. A scan still running, and the always-on
+// real-time record, are never trimmed.
+const SCAN_HISTORY_LIMIT = 50;
+const FULL_SCAN_LIMIT = 50;
+const FULL_SCAN_FINDING_LIMIT = 2000;
+const PINNED_SCAN_IDS = new Set(["realtime"]);
+
+function trimFullScan(record) {
+  const findings = Array.isArray(record.findings) ? record.findings.slice(0, FULL_SCAN_FINDING_LIMIT) : [];
+  return { ...record, findings, findingsTruncated: Array.isArray(record.findings) && record.findings.length > findings.length };
+}
+
+function scanIdsToDrop(list, max) {
+  const removable = list
+    .filter(scan => !PINNED_SCAN_IDS.has(scan.id) && scan.status !== "running" && scan.status !== "watching")
+    .sort((a, b) => Date.parse(b.startedAt || 0) - Date.parse(a.startedAt || 0));
+  return removable.slice(max).map(scan => scan.id);
+}
 const USB_EVENT_LIMIT = 200;
 const WEB_EVENT_LIMIT = 200;
 const NETWORK_EVENT_LIMIT = 200;
@@ -98,6 +116,7 @@ function createJsonStore(dir) {
     audit: [],
     devices: [],
     scans: [],
+    fullScans: [],
     quarantine: [],
     shieldAlerts: [],
     usbEvents: [],
@@ -127,6 +146,7 @@ function createJsonStore(dir) {
           state.devices = Array.isArray(parsed.devices) ? parsed.devices : [];
           state.scans = Array.isArray(parsed.scans) ? parsed.scans : [];
           state.quarantine = Array.isArray(parsed.quarantine) ? parsed.quarantine : [];
+          state.fullScans = Array.isArray(parsed.fullScans) ? parsed.fullScans : [];
           // Older store files have no shieldAlerts key; a missing key means no alerts yet.
           state.shieldAlerts = Array.isArray(parsed.shieldAlerts) ? parsed.shieldAlerts : [];
           state.usbEvents = Array.isArray(parsed.usbEvents) ? parsed.usbEvents : [];
@@ -310,8 +330,19 @@ function createJsonStore(dir) {
         if (index === -1) state.scans.push(copy(record));
         else state.scans[index] = copy(record);
 
+        const drop = new Set(scanIdsToDrop(state.scans, SCAN_HISTORY_LIMIT));
+        if (drop.size) state.scans = state.scans.filter(scan => !drop.has(scan.id));
+
         await persist();
         return copy(record);
+      },
+      async prune(max = SCAN_HISTORY_LIMIT) {
+        await load();
+        const drop = new Set(scanIdsToDrop(state.scans, max));
+        if (!drop.size) return 0;
+        state.scans = state.scans.filter(scan => !drop.has(scan.id));
+        await persist();
+        return drop.size;
       },
       async remove(id) {
         await load();
@@ -530,6 +561,63 @@ function createJsonStore(dir) {
       }
     },
 
+    fullScans: {
+      async all(limit = FULL_SCAN_LIMIT) {
+        await load();
+        return state.fullScans
+          .slice()
+          .sort((a, b) => Date.parse(b.startedAt || 0) - Date.parse(a.startedAt || 0))
+          .slice(0, limit)
+          .map(copy);
+      },
+      async get(id) {
+        await load();
+        return copy(state.fullScans.find(scan => scan.id === id) || null);
+      },
+      async upsert(record) {
+        await load();
+        const saved = trimFullScan(record);
+        const index = state.fullScans.findIndex(scan => scan.id === saved.id);
+
+        if (index === -1) state.fullScans.push(copy(saved));
+        else state.fullScans[index] = copy(saved);
+
+        const keep = new Set(
+          state.fullScans
+            .slice()
+            .sort((a, b) => Date.parse(b.startedAt || 0) - Date.parse(a.startedAt || 0))
+            .slice(0, FULL_SCAN_LIMIT)
+            .map(scan => scan.id)
+        );
+        state.fullScans = state.fullScans.filter(scan => keep.has(scan.id));
+
+        await persist();
+        return copy(saved);
+      },
+      async prune(max = FULL_SCAN_LIMIT) {
+        await load();
+        if (state.fullScans.length <= max) return 0;
+        const keep = new Set(
+          state.fullScans
+            .slice()
+            .sort((a, b) => Date.parse(b.startedAt || 0) - Date.parse(a.startedAt || 0))
+            .slice(0, max)
+            .map(scan => scan.id)
+        );
+        const before = state.fullScans.length;
+        state.fullScans = state.fullScans.filter(scan => keep.has(scan.id));
+        await persist();
+        return before - state.fullScans.length;
+      },
+      async clear() {
+        await load();
+        const deleted = state.fullScans.length;
+        state.fullScans = [];
+        await persist();
+        return deleted;
+      }
+    },
+
     quarantine: {
       async all() {
         await load();
@@ -734,6 +822,7 @@ function createMongoStore(uri) {
   let audit;
   let devices;
   let scans;
+  let fullScans;
   let quarantine;
   let shieldAlerts;
   let usbEvents;
@@ -762,6 +851,7 @@ function createMongoStore(uri) {
       devices = db.collection("devices");
       scans = db.collection("scans");
       quarantine = db.collection("quarantine");
+      fullScans = db.collection("fullScans");
       shieldAlerts = db.collection("shieldAlerts");
       usbEvents = db.collection("usbEvents");
       webEvents = db.collection("webEvents");
@@ -778,6 +868,8 @@ function createMongoStore(uri) {
         devices.createIndex({ lastSeen: -1 }),
         scans.createIndex({ id: 1 }, { unique: true }),
         scans.createIndex({ startedAt: -1 }),
+        fullScans.createIndex({ id: 1 }, { unique: true }),
+        fullScans.createIndex({ startedAt: -1 }),
         quarantine.createIndex({ id: 1 }, { unique: true }),
         quarantine.createIndex({ quarantinedAt: -1 }),
         shieldAlerts.createIndex({ id: 1 }, { unique: true }),
@@ -890,10 +982,10 @@ function createMongoStore(uri) {
 
     scans: {
       async all(limit = 50) {
-        return scans.find({}).sort({ startedAt: -1 }).limit(limit).toArray();
+        return scans.find({}, { projection: { _id: 0 } }).sort({ startedAt: -1 }).limit(limit).toArray();
       },
       async get(id) {
-        return scans.findOne({ id });
+        return scans.findOne({ id }, { projection: { _id: 0 } });
       },
       async upsert(record) {
         await scans.updateOne(
@@ -901,7 +993,15 @@ function createMongoStore(uri) {
           { $set: record },
           { upsert: true }
         );
+        await this.prune(SCAN_HISTORY_LIMIT);
         return record;
+      },
+      async prune(max = SCAN_HISTORY_LIMIT) {
+        const all = await scans.find({}, { projection: { _id: 0, id: 1, startedAt: 1, status: 1 } }).toArray();
+        const drop = scanIdsToDrop(all, max);
+        if (!drop.length) return 0;
+        const result = await scans.deleteMany({ id: { $in: drop } });
+        return result.deletedCount;
       },
       async remove(id) {
         const result = await scans.deleteOne({ id });
@@ -1033,12 +1133,43 @@ function createMongoStore(uri) {
       }
     },
 
-    quarantine: {
-      async all() {
-        return quarantine.find({}).sort({ quarantinedAt: -1 }).toArray();
+    fullScans: {
+      async all(limit = FULL_SCAN_LIMIT) {
+        return fullScans.find({}, { projection: { _id: 0 } }).sort({ startedAt: -1 }).limit(limit).toArray();
       },
       async get(id) {
-        return quarantine.findOne({ id });
+        return fullScans.findOne({ id }, { projection: { _id: 0 } });
+      },
+      async upsert(record) {
+        const saved = trimFullScan(record);
+        await fullScans.updateOne({ id: saved.id }, { $set: saved }, { upsert: true });
+        await this.prune(FULL_SCAN_LIMIT);
+        return saved;
+      },
+      async prune(max = FULL_SCAN_LIMIT) {
+        const stale = await fullScans
+          .find({}, { projection: { _id: 0, id: 1 } })
+          .sort({ startedAt: -1 })
+          .skip(max)
+          .toArray();
+
+        if (!stale.length) return 0;
+
+        const result = await fullScans.deleteMany({ id: { $in: stale.map(scan => scan.id) } });
+        return result.deletedCount;
+      },
+      async clear() {
+        const result = await fullScans.deleteMany({});
+        return result.deletedCount;
+      }
+    },
+
+    quarantine: {
+      async all() {
+        return quarantine.find({}, { projection: { _id: 0 } }).sort({ quarantinedAt: -1 }).toArray();
+      },
+      async get(id) {
+        return quarantine.findOne({ id }, { projection: { _id: 0 } });
       },
       async upsert(record) {
         await quarantine.updateOne(

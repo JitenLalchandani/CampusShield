@@ -1,4 +1,4 @@
-import { api } from "../api.js";
+import { api, streamEvents } from "../api.js";
 import { deviceLabel, isMobileDevice } from "../device.js";
 import { dateTime, esc, num, relativeTime, toast } from "../ui.js";
 
@@ -17,11 +17,13 @@ const VERDICT = {
 };
 const ACTION_LABEL = { quarantine: "Quarantine", delete: "Delete permanently", kill_process: "Stop program", dismiss: "Dismiss" };
 
-const state = { tab: "scan", selected: new Set(), result: null, timer: null, status: null, quarantine: [], audit: null, root: null };
+const state = { tab: "scan", selected: new Set(), result: null, timer: null, stream: null, status: null, quarantine: [], audit: null, root: null };
 
 function stopPolling() {
   if (state.timer) clearInterval(state.timer);
   state.timer = null;
+  if (state.stream) state.stream.abort();
+  state.stream = null;
 }
 
 function target(finding) {
@@ -60,7 +62,7 @@ function progressHtml(progress) {
   if (!running) return "";
 
   return `<div class="card ds-progress" role="status" aria-live="polite">
-    <p><strong>${esc(progress.phase === "files" ? "Scanning files" : progress.phase === "processes" ? "Checking running programs" : progress.phase === "network" ? "Checking network connections" : progress.phase === "posture" ? "Checking security settings" : "Starting")}</strong></p>
+    <p><strong>${esc(progress.phase === "stopping" ? "Stopping the scan" : progress.phase === "files" ? "Scanning files" : progress.phase === "processes" ? "Checking running programs" : progress.phase === "network" ? "Checking network connections" : progress.phase === "posture" ? "Checking security settings" : "Starting")}</strong></p>
     <p class="helper"><span class="mono">${num(progress.scannedCount)}</span> files scanned · <span class="mono">${num(progress.findingsCount)}</span> findings so far</p>
     <p class="helper mono ds-path" title="${esc(progress.currentPath || "")}">${esc(progress.currentPath || "Waiting for the first folder…")}</p>
     <button class="btn ghost small" type="button" data-ds-cancel>Stop scan</button>
@@ -299,8 +301,49 @@ async function load() {
   if (status.progress.status === "scanning") poll();
 }
 
+function showProgress(progress) {
+  state.status = { ...state.status, progress };
+  const box = state.root?.querySelector("#dsProgress");
+  if (box) box.innerHTML = progressHtml(progress);
+}
+
+// Called when a scan ends (any way): fetch the result and redraw.
+async function finish(progress) {
+  stopPolling();
+
+  if (progress.status === "failed") toast(progress.error || "The scan failed.", { type: "error", timeout: 6000 });
+  else if (progress.status === "cancelled") toast("Scan stopped. Showing what was checked so far.", { timeout: 5000 });
+
+  if (progress.status !== "failed") state.result = await api("/api/fullscan/result").catch(() => null);
+  state.selected.clear();
+  await load();
+}
+
+// Live progress over server-sent events. If the stream cannot open or drops, fall back to asking
+// for progress every 700 ms so the page still works behind proxies that buffer streams.
 function poll() {
+  if (state.timer || state.stream) return;
+
+  const controller = new AbortController();
+  state.stream = controller;
+  let ended = false;
+
+  streamEvents(
+    "/api/fullscan/events",
+    (name, progress) => {
+      if (!location.hash.startsWith("#/devicescan")) return stopPolling();
+      if (name === "done") { ended = true; finish(progress); return; }
+      showProgress(progress);
+    },
+    { signal: controller.signal }
+  )
+    .then(() => { if (!ended && !controller.signal.aborted) fallbackPoll(); })
+    .catch(() => { if (!controller.signal.aborted) fallbackPoll(); });
+}
+
+function fallbackPoll() {
   if (state.timer) return;
+  state.stream = null;
 
   state.timer = setInterval(async () => {
     // The shared view container belongs to whichever page is open, so stop when this one is left.
@@ -308,21 +351,8 @@ function poll() {
 
     try {
       const progress = await api("/api/fullscan/progress");
-      state.status = { ...state.status, progress };
-
-      if (progress.status === "scanning") {
-        const box = state.root?.querySelector("#dsProgress");
-        if (box) box.innerHTML = progressHtml(progress);
-        return;
-      }
-
-      stopPolling();
-
-      if (progress.status === "failed") toast(progress.error || "The scan failed.", { type: "error", timeout: 6000 });
-      else state.result = await api("/api/fullscan/result").catch(() => null);
-
-      state.selected.clear();
-      await load();
+      if (progress.status === "scanning") return showProgress(progress);
+      await finish(progress);
     } catch (error) {
       stopPolling();
       toast(error.message, { type: "error" });
@@ -407,7 +437,13 @@ export async function render(root) {
 
     if (tab) { state.tab = tab.dataset.dsTab; state.selected.clear(); paint(); if (state.tab === "log") load(); return; }
     if (startBtn) return start(startBtn.dataset.dsStart);
-    if (hit("[data-ds-cancel]")) { api("/api/fullscan/cancel", { method: "POST" }).catch(error => toast(error.message, { type: "error" })); return; }
+    if (hit("[data-ds-cancel]")) {
+      const button = hit("[data-ds-cancel]");
+      button.disabled = true;
+      button.textContent = "Stopping…";
+      api("/api/scan/cancel", { method: "POST" }).catch(error => toast(error.message, { type: "error" }));
+      return;
+    }
     if (hit("[data-ds-clean]")) return cleanSelected();
     if (hit("[data-ds-all]")) { state.result.findings.filter(cleanable).forEach(item => state.selected.add(item.id)); paint(); return; }
     if (hit("[data-ds-dismiss]")) return dismiss(hit("[data-ds-dismiss]").dataset.dsDismiss);

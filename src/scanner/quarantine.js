@@ -5,12 +5,14 @@ const { constants } = require("node:fs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
+const { createAcl } = require("./acl");
+
 function safeStoredName(value) {
   const name = String(value || "");
   return name && path.basename(name) === name && !name.startsWith(".") ? name : null;
 }
 
-function createQuarantine(dataDir) {
+function createQuarantine(dataDir, { acl = createAcl() } = {}) {
   const root = path.join(dataDir, "quarantine");
 
   async function ensureRoot() {
@@ -39,11 +41,13 @@ function createQuarantine(dataDir) {
     }
 
     await fs.chmod(destination, 0o600).catch(() => {});
+    const lock = await acl.harden(destination);
 
-    return { storedName, size: stat.size };
+    return { storedName, size: stat.size, acl: lock };
   }
 
-  async function moveOut(record) {
+  // `report` receives the permission result so the caller can audit it.
+  async function moveOut(record, report = {}) {
     const storedName = safeStoredName(record?.storedName);
     if (!storedName) throw new Error("Quarantine record is invalid.");
 
@@ -54,6 +58,9 @@ function createQuarantine(dataDir) {
     } catch {
       throw new Error("The quarantined file is no longer on disk.");
     }
+
+    // Unlock before moving: a deny entry would block the rename on Windows.
+    report.acl = await acl.unharden(source);
 
     let destination = path.resolve(String(record.originalPath || ""));
     const base = path.dirname(destination);
@@ -82,11 +89,13 @@ function createQuarantine(dataDir) {
     return destination;
   }
 
-  async function remove(record) {
+  async function remove(record, report = {}) {
     const storedName = safeStoredName(record?.storedName);
     if (!storedName) return false;
 
     try {
+      // A deny entry would also block the delete, so remove it first.
+      report.acl = await acl.unharden(path.join(root, storedName));
       await fs.unlink(path.join(root, storedName));
       return true;
     } catch (error) {

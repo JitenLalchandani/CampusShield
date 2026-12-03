@@ -29,9 +29,9 @@ function feedHost(url) {
 
 // `extraThreats` lets another module (the ransomware shield) add open threats to the same penalty,
 // so the weights and the cap stay in one place. Each item needs a filePath and a severity.
-function createScannerService({ store, dataDir, audit, onThreatsChanged, extraThreats }) {
+function createScannerService({ store, dataDir, audit, onThreatsChanged, extraThreats, acl }) {
   const signatures = loadSignatures();
-  const quarantine = createQuarantine(dataDir);
+  const quarantine = createQuarantine(dataDir, acl ? { acl } : undefined);
   const remoteFeed = {
     url: (process.env.CAMPUSSHIELD_SIGNATURES_URL || "").trim(),
     state: "off",
@@ -527,7 +527,8 @@ function createScannerService({ store, dataDir, audit, onThreatsChanged, extraTh
         severity: threat.severity,
         size: stored.size,
         reasons: threat.reasons,
-        quarantinedAt: new Date().toISOString()
+        quarantinedAt: new Date().toISOString(),
+        acl: stored.acl || null
       };
 
       await store.quarantine.upsert(entry);
@@ -556,10 +557,11 @@ function createScannerService({ store, dataDir, audit, onThreatsChanged, extraTh
   function deleteThreat(scanId, threatId) {
     return enqueue(async () => {
       const { record, threat } = await findThreat(scanId, threatId);
+      const deleteReport = {};
 
       if (threat.status === "quarantined" && threat.quarantineId) {
         const entry = await store.quarantine.get(threat.quarantineId);
-        if (entry) await quarantine.remove(entry);
+        if (entry) await quarantine.remove(entry, deleteReport);
         await store.quarantine.remove(threat.quarantineId);
       } else {
         await fs.unlink(threat.filePath).catch(error => {
@@ -582,7 +584,7 @@ function createScannerService({ store, dataDir, audit, onThreatsChanged, extraTh
       });
       await onThreatsChanged?.();
 
-      return { scan: decorate(record), threat };
+      return { scan: decorate(record), threat, acl: deleteReport.acl || null };
     });
   }
 
@@ -598,7 +600,8 @@ function createScannerService({ store, dataDir, audit, onThreatsChanged, extraTh
         throw Object.assign(new Error("Quarantine entry not found."), { statusCode: 404 });
       }
 
-      const restoredTo = await quarantine.moveOut(entry);
+      const report = {};
+      const restoredTo = await quarantine.moveOut(entry, report);
       await store.quarantine.remove(id);
 
       const record = await store.scans.get(entry.scanId);
@@ -623,7 +626,7 @@ function createScannerService({ store, dataDir, audit, onThreatsChanged, extraTh
       });
       await onThreatsChanged?.();
 
-      return { restoredTo, entry };
+      return { restoredTo, entry, acl: report.acl || null };
     });
   }
 
@@ -635,7 +638,8 @@ function createScannerService({ store, dataDir, audit, onThreatsChanged, extraTh
         throw Object.assign(new Error("Quarantine entry not found."), { statusCode: 404 });
       }
 
-      await quarantine.remove(entry);
+      const report = {};
+      await quarantine.remove(entry, report);
       await store.quarantine.remove(id);
 
       const record = await store.scans.get(entry.scanId);
@@ -650,7 +654,7 @@ function createScannerService({ store, dataDir, audit, onThreatsChanged, extraTh
       await audit({ kind: "quarantine", message: `Deleted quarantined file ${entry.name}` });
       await onThreatsChanged?.();
 
-      return { removed: id };
+      return { removed: id, acl: report.acl || null };
     });
   }
 
@@ -824,6 +828,7 @@ function createScannerService({ store, dataDir, audit, onThreatsChanged, extraTh
     preferences = normalizePreferences(DEFAULT_PREFERENCES);
     await store.settings.clear?.();
     await store.scans.clear();
+    await store.fullScans?.clear();
     await store.quarantine.clear();
     await quarantine.clear();
     await onThreatsChanged?.();

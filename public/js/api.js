@@ -164,6 +164,53 @@ export async function api(path, options = {}) {
   return payload;
 }
 
+// Reads a server-sent event stream with fetch, so the same sign-in headers are sent as for api().
+// Calls onEvent(name, data) for each event. Resolves when the stream ends or `signal` aborts.
+export async function streamEvents(path, onEvent, { signal } = {}) {
+  const token = getApiToken();
+  const session = getSessionToken();
+
+  const response = await fetch(apiUrl(path), {
+    signal,
+    headers: {
+      Accept: "text/event-stream",
+      ...(session ? { Authorization: `Bearer ${session}` } : {}),
+      ...(token ? { "X-Api-Token": token } : {}),
+      ...(window.campusshieldDesktop?.appToken ? { "X-CampusShield-App": window.campusshieldDesktop.appToken } : {})
+    }
+  });
+
+  if (!response.ok || !response.body) throw new ApiError("Live progress is not available.", response.status);
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+
+    buffer += decoder.decode(value, { stream: true });
+    let end;
+
+    while ((end = buffer.indexOf("\n\n")) !== -1) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      let name = "message";
+      const data = [];
+
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) name = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).trim());
+      }
+
+      if (data.length) {
+        try { onEvent(name, JSON.parse(data.join("\n"))); } catch { /* ignore a malformed event */ }
+      }
+    }
+  }
+}
+
 export function getSettings() {
   try {
     const parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");

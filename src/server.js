@@ -301,6 +301,7 @@ function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOpt
   const fullScan = createFullScanService({
     scanner,
     network,
+    store,
     dataDir: scannerDataDir,
     audit: entry => auditEntry(store, entry),
     ...fullScanOptions

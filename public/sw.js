@@ -1,4 +1,4 @@
-const VERSION = "campusshield-v18";
+const VERSION = "campusshield-v19";
 
 const SHELL = [
   "/",

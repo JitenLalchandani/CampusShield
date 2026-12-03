@@ -7,6 +7,7 @@
 // remediate(), which needs an explicit confirmation and writes every action to the audit chain.
 
 const crypto = require("node:crypto");
+const { createReadStream } = require("node:fs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
@@ -31,6 +32,42 @@ function httpError(message, statusCode = 400, code = null) {
 function reasonText(reasons) {
   const list = Array.isArray(reasons) ? reasons : reasons ? [reasons] : [];
   return list.map(item => (typeof item === "string" ? item : item.detail || item.reason || item.message || item.rule || "")).filter(Boolean);
+}
+
+function hashFile(file) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    const stream = createReadStream(file);
+    stream.on("error", reject);
+    stream.on("data", chunk => hash.update(chunk));
+    stream.on("end", () => resolve(hash.digest("hex")));
+  });
+}
+
+// Before a file is moved or deleted, check it is still the file the scan flagged. After a restart, or
+// a long wait, it may be gone or replaced, and acting on it would hit the wrong thing.
+async function verifyFile(finding) {
+  let stat;
+
+  try {
+    stat = await fs.lstat(finding.targetPath);
+  } catch (error) {
+    if (error.code === "ENOENT") return { ok: false, code: "missing", message: "The file is no longer on disk. Rescan to refresh the list." };
+    return { ok: false, code: "unreadable", message: `The file could not be checked: ${error.message}` };
+  }
+
+  if (!stat.isFile() || stat.isSymbolicLink()) return { ok: false, code: "changed", message: "The path is no longer a regular file. Rescan before cleaning." };
+  if (!finding.sha256) return { ok: true };
+
+  try {
+    if ((await hashFile(finding.targetPath)) !== finding.sha256) {
+      return { ok: false, code: "changed", message: "The file changed since the scan, so it was left alone. Rescan before cleaning." };
+    }
+  } catch (error) {
+    return { ok: false, code: "unreadable", message: `The file could not be read to verify it: ${error.message}` };
+  }
+
+  return { ok: true };
 }
 
 function pathKey(value, platform = process.platform) {
@@ -60,6 +97,7 @@ function createFullScanService({
   killProcess = (pid, signal) => process.kill(pid, signal),
   // Overrides for where "home" and "temp" are, so a test can point a scan at a sandbox.
   scanEnv = {},
+  store = null,
   auditChain = createAuditChain(dataDir)
 }) {
   let job = { id: null, status: "idle", mode: null, deviceType: null, scannedCount: 0, currentPath: null, findingsCount: 0, phase: null, startedAt: null, finishedAt: null, error: null };
@@ -68,6 +106,55 @@ function createFullScanService({
   let cancelRequested = false;
 
   const hostType = typeForPlatform(platform);
+  const listeners = new Set();
+  let loaded = false;
+
+  // Pushes the current progress to everyone watching (server-sent events).
+  function emit() {
+    const snapshot = { ...job };
+    for (const listener of listeners) {
+      try { listener(snapshot); } catch { listeners.delete(listener); }
+    }
+  }
+
+  function subscribe(listener) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+
+  async function persist(record) {
+    if (!store?.fullScans) return;
+    await store.fullScans.upsert(record).catch(error => console.error("Could not save the device scan:", error.message));
+  }
+
+  // After a restart the latest saved result becomes the current one, so findings can still be handled.
+  async function loadLatest() {
+    if (loaded || result || !store?.fullScans) return;
+    loaded = true;
+    const [latest] = await store.fullScans.all(1).catch(() => []);
+    if (latest) result = latest;
+  }
+
+  async function ownerOf(id) {
+    await loadLatest();
+    if (result?.findings.some(item => item.id === id)) return result;
+    if (!store?.fullScans) return null;
+    const saved = await store.fullScans.all(50).catch(() => []);
+    return saved.find(record => record.findings.some(item => item.id === id)) || null;
+  }
+
+  function refreshVerdict(record) {
+    const open = record.findings.filter(item => !item.resolved);
+    const verdict = summarize(open, record.notChecked, record.postureScore ?? null);
+    record.openCount = verdict.openCount;
+
+    if (isDesktop(record.deviceType)) {
+      record.overallStatus = verdict.overallStatus;
+      record.score = verdict.score;
+    }
+
+    return verdict;
+  }
 
   function progress() {
     return { ...job };
@@ -96,6 +183,7 @@ function createFullScanService({
         job.scannedCount = scan.filesScanned || 0;
         job.currentPath = scan.currentDirectory || job.currentPath;
         job.findingsCount = scan.threatCount || 0;
+        emit();
         if (scan.status !== "running") return scan;
       }
 
@@ -120,6 +208,7 @@ function createFullScanService({
     const plan = scanRootsFor({ mode, platform, drives: removable, customRoots, ...scanEnv });
 
     job.phase = "files";
+    emit();
     const started = await scanner.startScan({ scope: "custom", targets: plan.roots, trigger: "fullscan" });
     const scan = await pollScan(started.id);
     const threats = (scan.threats || []).filter(item => item.status === "detected");
@@ -140,7 +229,27 @@ function createFullScanService({
       });
     }
 
+    if (cancelRequested) {
+      notChecked.push({ id: "cancelled", title: "Running programs, network and security settings", reason: "The scan was stopped before these were checked." });
+
+      return {
+        findings,
+        notChecked,
+        postureScore: null,
+        coverage: {
+          roots: plan.roots,
+          filesScanned: scan.filesScanned || 0,
+          permissionSkipped: scan.permissionSkipped || 0,
+          protectedSkipped: scan.protectedSkipped || 0,
+          truncated: true,
+          stopReason: "cancelled",
+          errors: (scan.errors || []).slice(0, 10)
+        }
+      };
+    }
+
     job.phase = "processes";
+    emit();
     const snapshot = await processes();
     let processFindings = [];
 
@@ -157,6 +266,7 @@ function createFullScanService({
     }
 
     job.phase = "network";
+    emit();
 
     try {
       const netSettings = network ? (await network.status()).settings : { ignoredProcesses: [], outbound: true };
@@ -183,6 +293,7 @@ function createFullScanService({
     }
 
     job.phase = "posture";
+    emit();
     const checked = await posture({ deviceType });
 
     for (const item of checked.findings) {
@@ -239,6 +350,7 @@ function createFullScanService({
     };
 
     const current = job;
+    emit();
     const work = (async () => {
       try {
         const raw = isDesktop(type) ? await runDesktop({ mode, deviceType: type, customRoots }) : runMobile(type);
@@ -246,6 +358,7 @@ function createFullScanService({
         const verdict = summarize(findings, raw.notChecked, raw.postureScore);
 
         result = {
+          id: current.id,
           scanId: current.id,
           mode,
           deviceType: type,
@@ -261,11 +374,14 @@ function createFullScanService({
           cancelled: cancelRequested
         };
 
+        await persist(result);
         job = { ...job, status: cancelRequested ? "cancelled" : "complete", phase: "done", findingsCount: verdict.openCount, finishedAt: result.finishedAt };
+        emit();
         await audit({ kind: "scan", message: `Full device scan (${mode}, ${type}): ${verdict.openCount} finding${verdict.openCount === 1 ? "" : "s"}, status ${result.overallStatus}`, severity: verdict.openCount ? "MEDIUM" : null });
         return result;
       } catch (error) {
         job = { ...job, status: "failed", phase: "done", error: error.message, finishedAt: new Date().toISOString() };
+        emit();
         throw error;
       } finally {
         running = null;
@@ -287,10 +403,13 @@ function createFullScanService({
   function cancel() {
     if (!running) throw httpError("No device scan is running.", 409);
     cancelRequested = true;
+    job = { ...job, phase: "stopping" };
+    emit();
     return { cancelled: true };
   }
 
-  function status(deviceType) {
+  async function status(deviceType) {
+    await loadLatest();
     const type = normalizeDeviceType(deviceType) || hostType;
 
     return {
@@ -303,7 +422,8 @@ function createFullScanService({
     };
   }
 
-  function lastResult() {
+  async function lastResult() {
+    await loadLatest();
     return result;
   }
 
@@ -328,7 +448,22 @@ function createFullScanService({
     }
   }
 
-  async function removeFile(finding, action, consent, list) {
+  // Records what the permission change did (chmod on Mac and Linux needs nothing; Windows uses icacls).
+  async function auditAcl(acl, context) {
+    if (!acl || acl.supported === false) return;
+
+    await auditChain.append({
+      action: `acl_${acl.action}`,
+      target: context.target || null,
+      findingId: context.findingId || null,
+      quarantineId: context.quarantineId || null,
+      ok: acl.ok,
+      detail: acl.message,
+      by: context.by
+    });
+  }
+
+  async function removeFile(finding, action, consent, list, caller) {
     const pids = [];
 
     for (const proc of list) {
@@ -339,21 +474,43 @@ function createFullScanService({
       return { ok: false, code: "running", message: "This file is running. Allow stopping the program first, or leave the file alone." };
     }
 
+    const verified = await verifyFile(finding);
+    if (!verified.ok) return verified;
+
     for (const proc of pids) {
       const stopped = await terminate({ pid: proc.pid, exe: proc.exe }, list);
       if (!stopped.ok && stopped.code !== "gone") return { ok: false, code: stopped.code, message: `Could not stop the running program: ${stopped.message}` };
     }
 
+    const context = { target: finding.targetPath, findingId: finding.id, by: caller };
+
     if (action === "quarantine") {
       const moved = await scanner.quarantineThreat(finding.scanId, finding.threatId);
-      return { ok: true, quarantineId: moved.quarantine?.id || null, stopped: pids.map(item => item.pid) };
+      const acl = moved.quarantine?.acl || null;
+      await auditAcl(acl, { ...context, quarantineId: moved.quarantine?.id });
+
+      return {
+        ok: true,
+        quarantineId: moved.quarantine?.id || null,
+        stopped: pids.map(item => item.pid),
+        ...(acl && acl.supported && !acl.ok ? { warning: `The file was moved, but Windows permissions could not be locked: ${acl.message}` } : {})
+      };
     }
 
-    await scanner.deleteThreat(finding.scanId, finding.threatId);
+    try {
+      const deleted = await scanner.deleteThreat(finding.scanId, finding.threatId);
+      await auditAcl(deleted.acl, context);
+    } catch (error) {
+      // The saved scan was trimmed from history. The file was just verified, so remove it directly.
+      if (error.statusCode !== 404) throw error;
+      await fs.unlink(finding.targetPath);
+    }
+
     return { ok: true, stopped: pids.map(item => item.pid) };
   }
 
-  // Applies one action to the listed findings. `confirmed` must be exactly true.
+  // Applies one action to the listed findings. `confirmed` must be exactly true. Findings are looked up
+  // in the current scan first, then in saved scans, so cleaning still works after a restart.
   async function remediate({ confirmed, findingIds, action, terminateRunning = false, caller = "unknown" } = {}) {
     if (confirmed !== true) throw httpError("Confirm the exact items and action before anything is changed.", 400, "confirmation_required");
 
@@ -365,17 +522,20 @@ function createFullScanService({
       throw httpError("findingIds must list between 1 and 200 finding ids.", 400);
     }
 
-    if (!result) throw httpError("Run a device scan first.", 409);
+    await loadLatest();
+    if (!result && !store?.fullScans) throw httpError("Run a device scan first.", 409);
 
     const list = action === "dismiss" ? [] : await currentProcesses();
     const outcomes = [];
+    const touched = new Map();
 
     for (const id of [...new Set(findingIds)]) {
-      const finding = result.findings.find(item => item.id === id);
+      const owner = await ownerOf(id);
+      const finding = owner?.findings.find(item => item.id === id);
       let outcome;
 
       if (!finding) {
-        outcome = { ok: false, code: "not_found", message: "That finding is not in the latest scan." };
+        outcome = { ok: false, code: "not_found", message: "That finding is not in the latest scan or in saved scans." };
       } else if (!finding.allowedActions.includes(action)) {
         outcome = { ok: false, code: "not_allowed", message: `${action} is not available for this finding.` };
       } else if (finding.dismissed || finding.resolved) {
@@ -384,14 +544,15 @@ function createFullScanService({
         try {
           if (action === "dismiss") outcome = { ok: true };
           else if (action === "kill_process") outcome = await terminate(finding, list);
-          else outcome = await removeFile(finding, action, { terminateRunning }, list);
+          else outcome = await removeFile(finding, action, { terminateRunning }, list, caller);
         } catch (error) {
-          outcome = { ok: false, code: "failed", message: error.statusCode === 409 ? error.message : error.message };
+          outcome = { ok: false, code: "failed", message: error.message };
         }
 
         if (outcome.ok) {
           if (action === "dismiss") finding.dismissed = true;
           else finding.resolved = action;
+          touched.set(owner.scanId, owner);
         }
       }
 
@@ -400,27 +561,29 @@ function createFullScanService({
       await auditChain.append({
         action,
         findingId: id,
+        scanId: owner?.scanId || null,
         category: finding?.category || null,
         target,
         sha256: finding?.sha256 || null,
         ok: outcome.ok,
         code: outcome.code || null,
+        detail: outcome.message || outcome.warning || null,
         by: caller
       });
 
       outcomes.push({ id, action, target, ...outcome });
     }
 
-    const verdict = summarize(result.findings.filter(item => !item.resolved), result.notChecked, null);
-    result.openCount = verdict.openCount;
-    if (isDesktop(result.deviceType)) {
-      const recomputed = summarize(result.findings.filter(item => !item.resolved), result.notChecked, result.postureScore ?? null);
-      result.overallStatus = recomputed.overallStatus;
-      result.score = recomputed.score;
+    for (const record of touched.values()) {
+      refreshVerdict(record);
+      await persist(record);
     }
 
+    const latest = result;
+    const summary = latest || { overallStatus: null, score: null, openCount: 0 };
+
     await audit({ kind: "remediation", message: `${action}: ${outcomes.filter(item => item.ok).length} of ${outcomes.length} item(s) by ${caller}`, severity: "LOW" });
-    return { results: outcomes, overallStatus: result.overallStatus, score: result.score, openCount: result.openCount };
+    return { results: outcomes, overallStatus: summary.overallStatus, score: summary.score, openCount: summary.openCount };
   }
 
   async function listQuarantine() {
@@ -448,9 +611,11 @@ function createFullScanService({
         try {
           if (action === "restore") {
             const restored = await scanner.restoreQuarantine(id);
+            await auditAcl(restored.acl, { target: entry.originalPath, quarantineId: id, by: caller });
             outcome = { ok: true, restoredTo: restored.restoredTo };
           } else {
-            await scanner.deleteQuarantine(id);
+            const removed = await scanner.deleteQuarantine(id);
+            await auditAcl(removed.acl, { target: entry.originalPath, quarantineId: id, by: caller });
             outcome = { ok: true };
           }
         } catch (error) {
@@ -468,6 +633,7 @@ function createFullScanService({
 
   return {
     runFullDeviceScan,
+    subscribe,
     start,
     cancel,
     status,

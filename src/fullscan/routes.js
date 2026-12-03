@@ -7,17 +7,19 @@
 const { createGuards } = require("../shield/routes");
 const { normalizeDeviceType, typeForPlatform } = require("../device/profile");
 
+const MAX_STREAMS = 10;
+
 function registerFullScanRoutes(app, { fullScan, isAllowedOrigin }) {
   const { requireMutation, handle } = createGuards(isAllowedOrigin);
 
   const deviceFor = req => normalizeDeviceType(req.body?.deviceType) || normalizeDeviceType(req.query?.deviceType) || normalizeDeviceType(req.user?.deviceType) || typeForPlatform(process.platform);
 
-  app.get("/api/fullscan", handle(async (req, res) => res.json(fullScan.status(deviceFor(req)))));
+  app.get("/api/fullscan", handle(async (req, res) => res.json(await fullScan.status(deviceFor(req)))));
 
   app.get("/api/fullscan/progress", handle(async (_req, res) => res.json(fullScan.progress())));
 
   app.get("/api/fullscan/result", handle(async (_req, res) => {
-    const result = fullScan.lastResult();
+    const result = await fullScan.lastResult();
     if (!result) return res.status(404).json({ error: "No device scan has finished yet." });
     return res.json(result);
   }));
@@ -28,9 +30,44 @@ function registerFullScanRoutes(app, { fullScan, isAllowedOrigin }) {
     res.status(202).json(progress);
   }));
 
-  app.post("/api/fullscan/cancel", handle(async (req, res) => {
+  const cancel = handle(async (req, res) => {
     requireMutation(req);
     res.json(fullScan.cancel());
+  });
+  app.post("/api/fullscan/cancel", cancel);
+  app.post("/api/scan/cancel", cancel);
+
+  // Live progress as server-sent events. A new event is sent each time the scan moves on, plus a
+  // comment every 15 seconds so proxies keep the connection open. The page reads it with fetch, because
+  // EventSource cannot send the sign-in header.
+  let streams = 0;
+
+  app.get("/api/fullscan/events", handle(async (req, res) => {
+    if (streams >= MAX_STREAMS) return res.status(429).json({ error: "Too many live progress streams are open." });
+
+    streams += 1;
+    res.status(200);
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+
+    const send = progress => {
+      const done = ["complete", "cancelled", "failed"].includes(progress.status);
+      res.write(`event: ${done ? "done" : "progress"}\ndata: ${JSON.stringify(progress)}\n\n`);
+    };
+
+    send(fullScan.progress());
+    const unsubscribe = fullScan.subscribe(send);
+    const beat = setInterval(() => res.write(": keep-alive\n\n"), 15000);
+    beat.unref?.();
+
+    req.on("close", () => {
+      clearInterval(beat);
+      unsubscribe();
+      streams -= 1;
+    });
   }));
 
   app.get("/api/fullscan/quarantine", handle(async (_req, res) => res.json({ entries: await fullScan.listQuarantine() })));

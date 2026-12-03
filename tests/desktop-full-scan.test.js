@@ -610,7 +610,7 @@ test("remediation routes require a confirmed request from the owner, admin token
 
     try {
       await service.runFullDeviceScan({ mode: "quick", deviceType: "linux", customRoots: [root] });
-      const id = service.lastResult().findings.find(item => item.category === "file").id;
+      const id = (await service.lastResult()).findings.find(item => item.category === "file").id;
       const body = { confirmed: true, findingIds: [id], action: "delete" };
 
       assert.equal((await app.call("POST", "/api/remediate", { body })).status, 403, "open mode without the flag");
