@@ -294,7 +294,7 @@ function createScannerService({ store, dataDir, audit, onThreatsChanged, extraTh
     return result;
   }
 
-  async function startScan({ scope = "quick", target = null, trigger = "manual" } = {}) {
+  async function startScan({ scope = "quick", target = null, targets = null, trigger = "manual" } = {}) {
     if (scope !== CUSTOM_SCOPE && !LIMITS[scope]) {
       throw Object.assign(new Error("Scope must be quick, full, or custom."), { statusCode: 400 });
     }
@@ -311,7 +311,24 @@ function createScannerService({ store, dataDir, audit, onThreatsChanged, extraTh
     let roots = scope === CUSTOM_SCOPE ? [] : scanRoots(scope);
     let targetStat = null;
 
-    if (scope === CUSTOM_SCOPE) {
+    if (scope === CUSTOM_SCOPE && Array.isArray(targets)) {
+      // Several folders at once (used by the full-device scan). Missing ones are dropped, not guessed.
+      const existing = [];
+
+      for (const item of targets) {
+        if (typeof item !== "string" || !item.trim()) continue;
+        const resolved = path.resolve(item.trim());
+        const stat = await fs.stat(resolved).catch(() => null);
+        if (stat?.isDirectory()) existing.push(resolved);
+      }
+
+      if (!existing.length) {
+        throw Object.assign(new Error("None of the folders to scan exist."), { statusCode: 400 });
+      }
+
+      roots = existing;
+      targetStat = { isFile: () => false, isDirectory: () => true };
+    } else if (scope === CUSTOM_SCOPE) {
       if (typeof target !== "string" || !target.trim()) {
         throw Object.assign(new Error("Choose a folder or file to scan."), { statusCode: 400 });
       }
@@ -347,6 +364,8 @@ function createScannerService({ store, dataDir, audit, onThreatsChanged, extraTh
       filesScanned: 0,
       bytesScanned: 0,
       skipped: 0,
+      permissionSkipped: 0,
+      protectedSkipped: 0,
       threats: [],
       errors: [],
       truncated: false,
@@ -820,6 +839,7 @@ function createScannerService({ store, dataDir, audit, onThreatsChanged, extraTh
   }
 
   return {
+    quarantineRoot: quarantine.root,
     status,
     configure,
     setRealtime,

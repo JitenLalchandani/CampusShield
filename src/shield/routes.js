@@ -25,11 +25,12 @@ function createGuards(isAllowedOrigin) {
     if (req.apiRole === "member" && !allowMember) return null;
     if (req.session?.id) key = `session:${req.session.id}`;
     else if (req.apiRole === "admin") key = "admin-token";
+    else if (req.apiRole === undefined && !remote && req.localApp) key = "local-app";
     else if (req.apiRole === undefined && !remote && process.env.ALLOW_OPEN_MODE_MUTATION === "1") key = "local-open";
 
     if (!key) return null;
 
-    const who = req.user?.username || req.user?.email || (key === "admin-token" ? "admin token" : "this computer");
+    const who = req.user?.username || req.user?.email || (key === "admin-token" ? "admin token" : key === "local-app" ? "the desktop app" : "this computer");
     return { key, remote, label: `${who} from ${address}` };
   }
 

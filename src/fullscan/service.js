@@ -1,0 +1,484 @@
+"use strict";
+
+// Full-device scan orchestrator and consent-based remediation.
+//
+// A scan reads files (through the existing scanner), running programs, network connections and OS
+// settings, and produces findings. It never changes anything. Changes happen only through
+// remediate(), which needs an explicit confirmation and writes every action to the audit chain.
+
+const crypto = require("node:crypto");
+const fs = require("node:fs/promises");
+const path = require("node:path");
+
+const { capabilitiesFor, isDesktop, normalizeDeviceType, typeForPlatform } = require("../device/profile");
+const { analyze } = require("../network/detect");
+const { collectNetworkPosture } = require("../networkAudit");
+const { listRemovableDrives } = require("../usb/drives");
+const { createAuditChain } = require("./auditChain");
+const { mobileFindings } = require("./mobile");
+const { auditProcesses, collectProcesses } = require("./processes");
+const { runPosture } = require("./posture");
+const { scanRootsFor } = require("./roots");
+
+const POLL_MS = 150;
+const SEVERITY_PENALTY = { critical: 40, high: 20, medium: 8, low: 3, info: 0 };
+const FILE_ACTIONS = ["quarantine", "delete", "dismiss"];
+
+function httpError(message, statusCode = 400, code = null) {
+  return Object.assign(new Error(message), { statusCode, code });
+}
+
+function reasonText(reasons) {
+  const list = Array.isArray(reasons) ? reasons : reasons ? [reasons] : [];
+  return list.map(item => (typeof item === "string" ? item : item.detail || item.reason || item.message || item.rule || "")).filter(Boolean);
+}
+
+function pathKey(value, platform = process.platform) {
+  return platform === "win32" ? String(value).toLowerCase() : String(value);
+}
+
+function summarize(findings, notChecked, postureScore) {
+  const open = findings.filter(item => !item.dismissed && item.category !== "guided");
+  const penalty = open.reduce((sum, item) => sum + (SEVERITY_PENALTY[item.severity] || 0), 0);
+  const score = Math.max(0, Math.min(100, (postureScore ?? 100) - penalty));
+  const severe = open.some(item => item.severity === "critical" || (item.severity === "high" && (item.category === "file" || item.category === "process")));
+  const risky = open.some(item => ["high", "medium"].includes(item.severity));
+
+  return { score, overallStatus: severe ? "critical" : risky ? "at_risk" : "safe", openCount: open.length, notCheckedCount: notChecked.length };
+}
+
+function createFullScanService({
+  scanner,
+  dataDir,
+  audit = async () => {},
+  network = null,
+  collectNetwork = collectNetworkPosture,
+  processes = collectProcesses,
+  posture = runPosture,
+  drives = listRemovableDrives,
+  platform = process.platform,
+  killProcess = (pid, signal) => process.kill(pid, signal),
+  // Overrides for where "home" and "temp" are, so a test can point a scan at a sandbox.
+  scanEnv = {},
+  auditChain = createAuditChain(dataDir)
+}) {
+  let job = { id: null, status: "idle", mode: null, deviceType: null, scannedCount: 0, currentPath: null, findingsCount: 0, phase: null, startedAt: null, finishedAt: null, error: null };
+  let result = null;
+  let running = null;
+  let cancelRequested = false;
+
+  const hostType = typeForPlatform(platform);
+
+  function progress() {
+    return { ...job };
+  }
+
+  function requireDevice(deviceType) {
+    const type = normalizeDeviceType(deviceType) || hostType;
+
+    if (!type) throw httpError("Choose a device type first.", 400);
+    if (isDesktop(type) && type !== hostType) {
+      throw httpError(
+        `This computer runs ${hostType || platform}, so it cannot scan a ${type} device. Switch the device type or run CampusShield on that computer.`,
+        409,
+        "device_mismatch"
+      );
+    }
+
+    return type;
+  }
+
+  async function pollScan(scanId) {
+    for (;;) {
+      const scan = await scanner.getScan(scanId);
+
+      if (scan) {
+        job.scannedCount = scan.filesScanned || 0;
+        job.currentPath = scan.currentDirectory || job.currentPath;
+        job.findingsCount = scan.threatCount || 0;
+        if (scan.status !== "running") return scan;
+      }
+
+      if (cancelRequested) {
+        try { scanner.cancelScan(scanId); } catch { /* already finished */ }
+      }
+
+      await new Promise(resolve => setTimeout(resolve, POLL_MS));
+    }
+  }
+
+  async function runDesktop({ mode, deviceType, customRoots }) {
+    let removable = [];
+    const notChecked = [];
+
+    if (mode === "full") {
+      const found = await drives().catch(error => ({ ok: false, drives: [], reason: error.message }));
+      removable = (found.drives || []).map(item => item.mountPoint).filter(Boolean);
+      if (!found.ok) notChecked.push({ id: "external-drives", title: "External and USB drives", reason: found.reason || "Drives could not be listed." });
+    }
+
+    const plan = scanRootsFor({ mode, platform, drives: removable, customRoots, ...scanEnv });
+
+    job.phase = "files";
+    const started = await scanner.startScan({ scope: "custom", targets: plan.roots, trigger: "fullscan" });
+    const scan = await pollScan(started.id);
+    const threats = (scan.threats || []).filter(item => item.status === "detected");
+    const findings = [];
+
+    for (const threat of threats) {
+      findings.push({
+        category: "file",
+        scanId: scan.id,
+        threatId: threat.id,
+        targetPath: threat.filePath,
+        sha256: threat.sha256 || null,
+        severity: threat.severity || "medium",
+        title: threat.name,
+        reason: reasonText(threat.reasons)[0] || "This file matched a detection rule.",
+        evidence: reasonText(threat.reasons).join("; ") || "Matched a signature or heuristic rule.",
+        allowedActions: [...FILE_ACTIONS]
+      });
+    }
+
+    job.phase = "processes";
+    const snapshot = await processes();
+    let processFindings = [];
+
+    if (snapshot.supported) {
+      processFindings = auditProcesses(snapshot, { threatPaths: threats.map(item => item.filePath), platform });
+    } else {
+      notChecked.push({ id: "processes", title: "Running programs", reason: snapshot.error || "Could not be listed." });
+    }
+
+    for (const item of processFindings) {
+      findings.push({ ...item, allowedActions: ["kill_process", "dismiss"] });
+      const file = findings.find(other => other.category === "file" && pathKey(other.targetPath, platform) === pathKey(item.exe, platform));
+      if (file) (file.runningPids ||= []).push(item.pid);
+    }
+
+    job.phase = "network";
+
+    try {
+      const netSettings = network ? (await network.status()).settings : { ignoredProcesses: [], outbound: true };
+      const posturedNetwork = await collectNetwork();
+
+      for (const item of analyze(posturedNetwork, netSettings)) {
+        findings.push({
+          category: "network",
+          fingerprint: item.fingerprint,
+          severity: item.severity,
+          title: item.title,
+          reason: item.why || item.detail,
+          evidence: item.detail,
+          process: item.process,
+          allowedActions: ["dismiss"]
+        });
+      }
+
+      if (!posturedNetwork.connections?.supported) {
+        notChecked.push({ id: "connections", title: "Outbound connections", reason: posturedNetwork.connections?.error || "Could not be read." });
+      }
+    } catch (error) {
+      notChecked.push({ id: "network", title: "Network audit", reason: error.message });
+    }
+
+    job.phase = "posture";
+    const checked = await posture({ deviceType });
+
+    for (const item of checked.findings) {
+      findings.push({ ...item, allowedActions: ["dismiss"] });
+    }
+
+    notChecked.push(...checked.notChecked);
+
+    return {
+      findings,
+      notChecked,
+      postureScore: checked.score,
+      coverage: {
+        roots: plan.roots,
+        filesScanned: scan.filesScanned || 0,
+        permissionSkipped: scan.permissionSkipped || 0,
+        protectedSkipped: scan.protectedSkipped || 0,
+        truncated: Boolean(scan.truncated),
+        stopReason: scan.stopReason || null,
+        errors: (scan.errors || []).slice(0, 10)
+      }
+    };
+  }
+
+  function runMobile(deviceType) {
+    return {
+      findings: mobileFindings(deviceType),
+      notChecked: [{ id: "device", title: "The phone itself", reason: "CampusShield runs on a computer and cannot read a phone. Follow the guided checks on the phone." }],
+      postureScore: null,
+      coverage: { roots: [], filesScanned: 0, permissionSkipped: 0, protectedSkipped: 0, truncated: false, stopReason: null, errors: [] }
+    };
+  }
+
+  async function runFullDeviceScan({ mode = "quick", deviceType, customRoots } = {}) {
+    if (mode !== "quick" && mode !== "full") throw httpError("mode must be quick or full.", 400);
+
+    const type = requireDevice(deviceType);
+
+    if (running) throw httpError("A device scan is already running.", 409);
+
+    cancelRequested = false;
+    job = {
+      id: crypto.randomUUID(),
+      status: "scanning",
+      mode,
+      deviceType: type,
+      scannedCount: 0,
+      currentPath: null,
+      findingsCount: 0,
+      phase: "starting",
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      error: null
+    };
+
+    const current = job;
+    const work = (async () => {
+      try {
+        const raw = isDesktop(type) ? await runDesktop({ mode, deviceType: type, customRoots }) : runMobile(type);
+        const findings = raw.findings.map((item, index) => ({ id: `${current.id.slice(0, 8)}-${index + 1}`, dismissed: false, ...item }));
+        const verdict = summarize(findings, raw.notChecked, raw.postureScore);
+
+        result = {
+          scanId: current.id,
+          mode,
+          deviceType: type,
+          startedAt: current.startedAt,
+          finishedAt: new Date().toISOString(),
+          // Phones are never "safe": nothing on them was read.
+          overallStatus: isDesktop(type) ? verdict.overallStatus : "unverified",
+          score: isDesktop(type) ? verdict.score : null,
+          openCount: verdict.openCount,
+          findings,
+          notChecked: raw.notChecked,
+          coverage: raw.coverage,
+          cancelled: cancelRequested
+        };
+
+        job = { ...job, status: cancelRequested ? "cancelled" : "complete", phase: "done", findingsCount: verdict.openCount, finishedAt: result.finishedAt };
+        await audit({ kind: "scan", message: `Full device scan (${mode}, ${type}): ${verdict.openCount} finding${verdict.openCount === 1 ? "" : "s"}, status ${result.overallStatus}`, severity: verdict.openCount ? "MEDIUM" : null });
+        return result;
+      } catch (error) {
+        job = { ...job, status: "failed", phase: "done", error: error.message, finishedAt: new Date().toISOString() };
+        throw error;
+      } finally {
+        running = null;
+      }
+    })();
+
+    running = work;
+    work.catch(() => {});
+    return work;
+  }
+
+  // Starts a scan and returns right away with the first progress snapshot.
+  function start(options = {}) {
+    const promise = runFullDeviceScan(options);
+    promise.catch(error => console.error("Full device scan failed:", error.message));
+    return progress();
+  }
+
+  function cancel() {
+    if (!running) throw httpError("No device scan is running.", 409);
+    cancelRequested = true;
+    return { cancelled: true };
+  }
+
+  function status(deviceType) {
+    const type = normalizeDeviceType(deviceType) || hostType;
+
+    return {
+      deviceType: type,
+      hostType,
+      capabilities: capabilitiesFor(type),
+      mismatch: Boolean(type && isDesktop(type) && type !== hostType),
+      progress: progress(),
+      hasResult: Boolean(result)
+    };
+  }
+
+  function lastResult() {
+    return result;
+  }
+
+  async function currentProcesses() {
+    const snapshot = await processes();
+    return snapshot.supported ? snapshot.processes : [];
+  }
+
+  async function terminate(finding, list) {
+    const live = list.find(item => item.pid === finding.pid && pathKey(item.exe, platform) === pathKey(finding.exe, platform));
+
+    if (!live) return { ok: false, code: "gone", message: "That program is no longer running, or its pid now belongs to something else." };
+    if (finding.pid === process.pid || finding.pid === process.ppid || finding.pid <= 1) {
+      return { ok: false, code: "protected", message: "CampusShield will not stop itself or the system." };
+    }
+
+    try {
+      killProcess(finding.pid, "SIGTERM");
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, code: error.code === "EPERM" ? "permission" : "failed", message: error.message };
+    }
+  }
+
+  async function removeFile(finding, action, consent, list) {
+    const pids = [];
+
+    for (const proc of list) {
+      if (pathKey(proc.exe, platform) === pathKey(finding.targetPath, platform)) pids.push(proc);
+    }
+
+    if (pids.length && !consent.terminateRunning) {
+      return { ok: false, code: "running", message: "This file is running. Allow stopping the program first, or leave the file alone." };
+    }
+
+    for (const proc of pids) {
+      const stopped = await terminate({ pid: proc.pid, exe: proc.exe }, list);
+      if (!stopped.ok && stopped.code !== "gone") return { ok: false, code: stopped.code, message: `Could not stop the running program: ${stopped.message}` };
+    }
+
+    if (action === "quarantine") {
+      const moved = await scanner.quarantineThreat(finding.scanId, finding.threatId);
+      return { ok: true, quarantineId: moved.quarantine?.id || null, stopped: pids.map(item => item.pid) };
+    }
+
+    await scanner.deleteThreat(finding.scanId, finding.threatId);
+    return { ok: true, stopped: pids.map(item => item.pid) };
+  }
+
+  // Applies one action to the listed findings. `confirmed` must be exactly true.
+  async function remediate({ confirmed, findingIds, action, terminateRunning = false, caller = "unknown" } = {}) {
+    if (confirmed !== true) throw httpError("Confirm the exact items and action before anything is changed.", 400, "confirmation_required");
+
+    if (!["quarantine", "delete", "kill_process", "dismiss"].includes(action)) {
+      throw httpError("action must be quarantine, delete, kill_process, or dismiss.", 400);
+    }
+
+    if (!Array.isArray(findingIds) || !findingIds.length || findingIds.length > 200 || findingIds.some(id => typeof id !== "string")) {
+      throw httpError("findingIds must list between 1 and 200 finding ids.", 400);
+    }
+
+    if (!result) throw httpError("Run a device scan first.", 409);
+
+    const list = action === "dismiss" ? [] : await currentProcesses();
+    const outcomes = [];
+
+    for (const id of [...new Set(findingIds)]) {
+      const finding = result.findings.find(item => item.id === id);
+      let outcome;
+
+      if (!finding) {
+        outcome = { ok: false, code: "not_found", message: "That finding is not in the latest scan." };
+      } else if (!finding.allowedActions.includes(action)) {
+        outcome = { ok: false, code: "not_allowed", message: `${action} is not available for this finding.` };
+      } else if (finding.dismissed || finding.resolved) {
+        outcome = { ok: false, code: "already_handled", message: "This finding was already handled." };
+      } else {
+        try {
+          if (action === "dismiss") outcome = { ok: true };
+          else if (action === "kill_process") outcome = await terminate(finding, list);
+          else outcome = await removeFile(finding, action, { terminateRunning }, list);
+        } catch (error) {
+          outcome = { ok: false, code: "failed", message: error.statusCode === 409 ? error.message : error.message };
+        }
+
+        if (outcome.ok) {
+          if (action === "dismiss") finding.dismissed = true;
+          else finding.resolved = action;
+        }
+      }
+
+      const target = finding ? finding.targetPath || (finding.pid ? `pid ${finding.pid} ${finding.exe}` : finding.title) : id;
+
+      await auditChain.append({
+        action,
+        findingId: id,
+        category: finding?.category || null,
+        target,
+        sha256: finding?.sha256 || null,
+        ok: outcome.ok,
+        code: outcome.code || null,
+        by: caller
+      });
+
+      outcomes.push({ id, action, target, ...outcome });
+    }
+
+    const verdict = summarize(result.findings.filter(item => !item.resolved), result.notChecked, null);
+    result.openCount = verdict.openCount;
+    if (isDesktop(result.deviceType)) {
+      const recomputed = summarize(result.findings.filter(item => !item.resolved), result.notChecked, result.postureScore ?? null);
+      result.overallStatus = recomputed.overallStatus;
+      result.score = recomputed.score;
+    }
+
+    await audit({ kind: "remediation", message: `${action}: ${outcomes.filter(item => item.ok).length} of ${outcomes.length} item(s) by ${caller}`, severity: "LOW" });
+    return { results: outcomes, overallStatus: result.overallStatus, score: result.score, openCount: result.openCount };
+  }
+
+  async function listQuarantine() {
+    return scanner.listQuarantine();
+  }
+
+  // Restore or permanently delete quarantined files. Both need the same confirmation.
+  async function manageQuarantine({ confirmed, quarantineIds, action, caller = "unknown" } = {}) {
+    if (confirmed !== true) throw httpError("Confirm the exact items and action before anything is changed.", 400, "confirmation_required");
+    if (!["restore", "permanent_delete"].includes(action)) throw httpError("action must be restore or permanent_delete.", 400);
+
+    if (!Array.isArray(quarantineIds) || !quarantineIds.length || quarantineIds.length > 200 || quarantineIds.some(id => typeof id !== "string")) {
+      throw httpError("quarantineIds must list between 1 and 200 ids.", 400);
+    }
+
+    const outcomes = [];
+
+    for (const id of [...new Set(quarantineIds)]) {
+      const entry = (await scanner.listQuarantine()).find(item => item.id === id);
+      let outcome;
+
+      if (!entry) {
+        outcome = { ok: false, code: "not_found", message: "That quarantine entry no longer exists." };
+      } else {
+        try {
+          if (action === "restore") {
+            const restored = await scanner.restoreQuarantine(id);
+            outcome = { ok: true, restoredTo: restored.restoredTo };
+          } else {
+            await scanner.deleteQuarantine(id);
+            outcome = { ok: true };
+          }
+        } catch (error) {
+          outcome = { ok: false, code: "failed", message: error.message };
+        }
+      }
+
+      await auditChain.append({ action, quarantineId: id, target: entry?.originalPath || null, sha256: entry?.sha256 || null, ok: outcome.ok, code: outcome.code || null, by: caller });
+      outcomes.push({ id, action, target: entry?.originalPath || null, ...outcome });
+    }
+
+    await audit({ kind: "remediation", message: `${action}: ${outcomes.filter(item => item.ok).length} of ${outcomes.length} quarantined item(s) by ${caller}`, severity: "LOW" });
+    return { results: outcomes };
+  }
+
+  return {
+    runFullDeviceScan,
+    start,
+    cancel,
+    status,
+    progress,
+    lastResult,
+    remediate,
+    listQuarantine,
+    manageQuarantine,
+    auditLog: limit => auditChain.list(limit),
+    verifyAudit: () => auditChain.verify()
+  };
+}
+
+module.exports = { createFullScanService, SEVERITY_PENALTY };

@@ -80,6 +80,23 @@ function scanRoots(scope) {
   ];
 }
 
+// Folders the operating system owns or that are not real files. Reading them is slow, pointless or
+// unsafe, so a scan skips them and reports the count instead of pretending it looked.
+const PROTECTED_POSIX = ["/System", "/dev", "/proc", "/sys", "/private/var/vm"];
+
+function isProtectedPath(fullPath, platform = process.platform) {
+  if (platform === "win32") {
+    const lower = String(fullPath).replace(/\//g, "\\").toLowerCase();
+    return lower.includes("\\windows\\winsxs") || lower.includes("\\windows\\system32\\driverstore");
+  }
+
+  return PROTECTED_POSIX.some(root => fullPath === root || fullPath.startsWith(`${root}/`));
+}
+
+function isPermissionError(error) {
+  return Boolean(error) && (error.code === "EACCES" || error.code === "EPERM");
+}
+
 function isInside(candidate, parent) {
   const relative = path.relative(parent, candidate);
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
@@ -199,6 +216,8 @@ async function scan({
   let filesScanned = 0;
   let bytesScanned = 0;
   let skipped = 0;
+  let permissionSkipped = 0;
+  let protectedSkipped = 0;
   let truncated = false;
   let stopReason = null;
   let lastReport = 0;
@@ -225,9 +244,15 @@ async function scan({
     const current = queue.shift();
     let directory;
 
+    if (isProtectedPath(current)) {
+      protectedSkipped += 1;
+      continue;
+    }
+
     try {
       directory = await fs.opendir(current);
     } catch (error) {
+      if (isPermissionError(error)) permissionSkipped += 1;
       if (errors.length < 20) errors.push({ path: current, message: error.message });
       continue;
     }
@@ -261,6 +286,7 @@ async function scan({
 
           if (result?.size) bytesScanned += result.size;
         } catch (error) {
+          if (isPermissionError(error)) permissionSkipped += 1;
           if (errors.length < 20) errors.push({ path: fullPath, message: error.message });
         }
 
@@ -277,6 +303,7 @@ async function scan({
         }
       }
     } catch (error) {
+      if (isPermissionError(error)) permissionSkipped += 1;
       if (errors.length < 20) errors.push({ path: current, message: error.message });
     }
 
@@ -305,6 +332,8 @@ async function scan({
     filesScanned,
     bytesScanned,
     skipped,
+    permissionSkipped,
+    protectedSkipped,
     threats,
     errors,
     truncated,
@@ -324,5 +353,7 @@ module.exports = {
   scanRoots,
   scanSingleFile,
   inspectFile,
+  isProtectedPath,
+  isPermissionError,
   isTextLike
 };

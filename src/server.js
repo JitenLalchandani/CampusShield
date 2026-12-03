@@ -40,6 +40,8 @@ const HOST_DEVICE_ID = "local-host";
 const { auditHost, gradeFor, scoreFindings, RULES_VERSION } = require("./deviceAudit");
 const { createShieldService } = require("./shield/service");
 const { registerShieldRoutes } = require("./shield/routes");
+const { createFullScanService } = require("./fullscan/service");
+const { registerFullScanRoutes } = require("./fullscan/routes");
 const { createUsbService } = require("./usb/service");
 const { registerUsbRoutes } = require("./usb/routes");
 const { createWebService } = require("./web/service");
@@ -236,7 +238,7 @@ function protectionSummary(devices) {
   };
 }
 
-function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOptions = {}, networkOptions = {} }) {
+function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOptions = {}, networkOptions = {}, fullScanOptions = {}, localAppToken = "" }) {
   const app = express();
   app.use(createCompression());
   const version = require("../package.json").version;
@@ -294,6 +296,16 @@ function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOpt
   });
 
   app.locals.network = network;
+
+  // Full-device scan and consent-based clean-up. It reuses the scanner, network and posture modules.
+  const fullScan = createFullScanService({
+    scanner,
+    network,
+    dataDir: scannerDataDir,
+    audit: entry => auditEntry(store, entry),
+    ...fullScanOptions
+  });
+  app.locals.fullScan = fullScan;
 
   // Adds the current shield posture check to a list of device checks and rescores them. Only a
   // device that has real checks gets it; nothing is invented for a device that was never audited.
@@ -608,7 +620,7 @@ function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOpt
         res.setHeader("Access-Control-Allow-Origin", origin);
         res.setHeader("Vary", "Origin");
         res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS");
-        res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Api-Token");
+        res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Api-Token, X-CampusShield-App");
       }
     }
 
@@ -630,6 +642,13 @@ function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOpt
 
   app.use("/api", async (req, res, next) => {
     try {
+      // The desktop app proves it is the local app with a random per-launch token. This only counts
+      // for connections from this computer, and it never grants more than the open-mode rules do.
+      req.localApp =
+        Boolean(localAppToken) &&
+        tokenMatches(String(req.headers["x-campusshield-app"] || "").trim(), localAppToken) &&
+        /^(::1$|127\.|::ffff:127\.)/.test(String(req.socket?.remoteAddress || ""));
+
       const token = requestToken(req);
 
       if (tokenMatches(token, apiAuth.admin)) {
@@ -675,12 +694,13 @@ function createApp({ store, dataDir, shieldOptions = {}, usbOptions = {}, webOpt
   });
 
   // Baseline limit for reads and settings changes; action routes keep their own limiters.
-  app.use(["/api/shield", "/api/usb", "/api/web", "/api/network"], createBaselineLimiter());
+  app.use(["/api/shield", "/api/usb", "/api/web", "/api/network", "/api/fullscan", "/api/remediate"], createBaselineLimiter());
 
   registerShieldRoutes(app, { shield, isAllowedOrigin });
   registerUsbRoutes(app, { usb, isAllowedOrigin });
   registerWebRoutes(app, { web, isAllowedOrigin });
   registerNetworkRoutes(app, { network, isAllowedOrigin });
+  registerFullScanRoutes(app, { fullScan, isAllowedOrigin });
 
   app.get("/api/health", async (_req, res) => {
     const scannerStatus = scanner.status();
@@ -1674,7 +1694,7 @@ async function start(options = {}) {
       console.warn(`MongoDB unavailable (${error.message}). Using the local JSON store instead.`)
   });
 
-  const app = createApp({ store, dataDir });
+  const app = createApp({ store, dataDir, localAppToken: options.localAppToken || "" });
   const port = options.port ?? Number(process.env.PORT || 3000);
 
   const server = await new Promise((resolve, reject) => {

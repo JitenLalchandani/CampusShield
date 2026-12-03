@@ -1,11 +1,16 @@
 "use strict";
 
+const crypto = require("node:crypto");
 const path = require("node:path");
 const { app, BrowserWindow, Menu, Tray, nativeImage, session, shell } = require("electron");
 const { start } = require("../src/server");
 
 const APP_NAME = "CampusShield";
 const GITHUB_URL = "https://github.com/JitenLalchandani/CampusShield";
+
+// Random for every launch. Only this app's window receives it, through the preload script, so other
+// programs on the computer cannot use the local backend's mutation rights.
+const APP_TOKEN = crypto.randomBytes(32).toString("hex");
 
 let backend = null;
 let mainWindow = null;
@@ -132,6 +137,7 @@ async function createWindow() {
     backgroundColor: "#070e1c",
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
+      additionalArguments: [`--campusshield-app-token=${APP_TOKEN}`],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -171,7 +177,7 @@ async function startQuickScan() {
   try {
     const response = await fetch(`http://127.0.0.1:${backend.port}/api/scans`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "x-campusshield-app": APP_TOKEN },
       body: JSON.stringify({ scope: "quick" })
     });
 
@@ -219,6 +225,7 @@ app.whenReady()
       port: 0,
       host: "127.0.0.1",
       dataDir: path.join(app.getPath("userData"), "data"),
+      localAppToken: APP_TOKEN,
       quiet: true
     });
 

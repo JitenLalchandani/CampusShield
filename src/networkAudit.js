@@ -286,6 +286,8 @@ const ALLOWED_COMMANDS = new Set(
     ["tasklist", "/FO", "CSV", "/NH"],
     ["/usr/libexec/ApplicationFirewall/socketfilterfw", "--getglobalstate"],
     ["netsh", "advfirewall", "show", "allprofiles", "state"],
+    ["ps", "-axo", "pid=,comm="],
+    ["powershell", "-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath } | ForEach-Object { \"$($_.ProcessId)`t$($_.ExecutablePath)\" }"],
     ["ufw", "status"],
     ["firewall-cmd", "--state"],
     ["scutil", "--dns"],
