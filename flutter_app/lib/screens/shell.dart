@@ -5,6 +5,7 @@ import '../theme.dart';
 import 'activity_screen.dart';
 import 'assistant_screen.dart';
 import 'coverage_screen.dart';
+import 'device_scan_screen.dart';
 import 'protection_screen.dart';
 import 'settings_screen.dart';
 import 'threats_screen.dart';
@@ -146,6 +147,7 @@ class _ShellState extends State<Shell> {
         ThreatsScreen(state: widget.state),
         ActivityScreen(state: widget.state),
         CoverageScreen(state: widget.state),
+        DeviceScanScreen(state: widget.state),
         SettingsScreen(state: widget.state),
       ],
     );
@@ -165,6 +167,7 @@ const _destinations = [
   _Destination('Threats', Icons.warning_amber_rounded),
   _Destination('Activity', Icons.history_rounded),
   _Destination('Coverage', Icons.grid_view_rounded),
+  _Destination('Device', Icons.radar_rounded),
   _Destination('Settings', Icons.settings_outlined),
 ];
 
