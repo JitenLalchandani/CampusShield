@@ -18,8 +18,11 @@ function registerFullScanRoutes(app, { fullScan, isAllowedOrigin }) {
 
   app.get("/api/fullscan/progress", handle(async (_req, res) => res.json(fullScan.progress())));
 
-  app.get("/api/fullscan/result", handle(async (_req, res) => {
-    const result = await fullScan.lastResult();
+  app.get("/api/fullscan/history", handle(async (req, res) => res.json({ scans: await fullScan.history(req.query.limit) })));
+
+  app.get("/api/fullscan/result", handle(async (req, res) => {
+    const id = typeof req.query.id === "string" ? req.query.id.slice(0, 80) : "";
+    const result = id ? await fullScan.resultById(id) : await fullScan.lastResult();
     if (!result) return res.status(404).json({ error: "No device scan has finished yet." });
     return res.json(result);
   }));

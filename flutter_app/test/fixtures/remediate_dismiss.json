@@ -1,0 +1,13 @@
+{
+  "results": [
+    {
+      "id": "c5f6f407-2",
+      "action": "dismiss",
+      "target": "FileVault is off",
+      "ok": true
+    }
+  ],
+  "overallStatus": "safe",
+  "score": 100,
+  "openCount": 0
+}

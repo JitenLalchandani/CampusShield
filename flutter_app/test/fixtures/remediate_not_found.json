@@ -1,0 +1,15 @@
+{
+  "results": [
+    {
+      "id": "missing-1",
+      "action": "quarantine",
+      "target": "missing-1",
+      "ok": false,
+      "code": "not_found",
+      "message": "That finding is not in the latest scan or in saved scans."
+    }
+  ],
+  "overallStatus": "safe",
+  "score": 100,
+  "openCount": 0
+}

@@ -4,7 +4,30 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import 'fullscan_models.dart';
 import 'models.dart';
+
+/// Splits a `text/event-stream` body into events. Comment lines (keep-alives) are skipped.
+Stream<SseEvent> parseSseStream(Stream<List<int>> bytes) async* {
+  var event = 'message';
+  final data = <String>[];
+
+  await for (final line in utf8.decoder.bind(bytes).transform(const LineSplitter())) {
+    if (line.isEmpty) {
+      if (data.isNotEmpty) yield SseEvent(event, data.join('\n'));
+      event = 'message';
+      data.clear();
+    } else if (line.startsWith(':')) {
+      continue;
+    } else if (line.startsWith('event:')) {
+      event = line.substring(6).trim();
+    } else if (line.startsWith('data:')) {
+      data.add(line.substring(5).trim());
+    }
+  }
+
+  if (data.isNotEmpty) yield SseEvent(event, data.join('\n'));
+}
 
 class ApiException implements Exception {
   const ApiException(this.message, [this.status = 0, this.code = '']);
@@ -209,6 +232,132 @@ class ApiClient {
   Future<void> cancelScan(String id) async {
     await _send('POST', '/api/scans/$id/cancel');
   }
+
+  // ---- Desktop full-device scan (Phase 2) ----
+
+  /// Saved device scans, newest first, at most [kMaxScanHistory]. Entries carry no findings.
+  Future<List<DeviceScanResult>> deviceScanHistory({int limit = kMaxScanHistory}) async {
+    final payload = await _send('GET', '/api/fullscan/history', query: {
+      'limit': '${limit.clamp(1, kMaxScanHistory)}',
+    });
+    final scans = parseScanHistory(payload);
+    return scans.length > limit ? scans.sublist(0, limit) : scans;
+  }
+
+  /// A saved scan with its findings. Without [id] it returns the latest finished scan.
+  Future<DeviceScanResult> deviceScanResult({String? id}) async => DeviceScanResult.fromJson(
+        mapFrom(await _send('GET', '/api/fullscan/result', query: id == null ? null : {'id': id})),
+      );
+
+  Future<FullScanProgress> deviceScanProgress() async =>
+      FullScanProgress.fromJson(mapFrom(await _send('GET', '/api/fullscan/progress')));
+
+  Future<FullScanProgress> startDeviceScan({
+    String mode = 'quick',
+    String? deviceType,
+    List<String>? customRoots,
+  }) async =>
+      FullScanProgress.fromJson(mapFrom(await _send('POST', '/api/fullscan/start', body: {
+        'mode': mode,
+        if (deviceType != null) 'deviceType': deviceType,
+        if (customRoots != null) 'customRoots': customRoots,
+      })));
+
+  /// Stops the running device scan. Files checked so far are kept as a partial,
+  /// `unverified` result, and the returned progress shows `cancelled`.
+  Future<FullScanProgress> cancelDeviceScan() async {
+    final payload = mapFrom(await _send('POST', '/api/scan/cancel', body: const {}));
+    final progress = payload['progress'];
+    return progress is Map
+        ? FullScanProgress.fromJson(mapFrom(progress))
+        : await deviceScanProgress();
+  }
+
+  /// Live progress. Reads `GET /api/fullscan/events`; if the stream cannot be opened or drops
+  /// before the scan finishes, it polls `GET /api/fullscan/progress` instead. Ends after the
+  /// first `complete`, `cancelled` or `failed` update.
+  Stream<FullScanProgress> watchDeviceScan({
+    Duration pollInterval = const Duration(seconds: 1),
+    bool preferStream = true,
+  }) async* {
+    if (preferStream) {
+      var finished = false;
+      try {
+        await for (final update in _deviceScanEvents()) {
+          yield update;
+          if (update.isTerminal) {
+            finished = true;
+            break;
+          }
+        }
+      } on ApiException catch (error) {
+        if (error.isAuthRequired) rethrow;
+      } catch (_) {
+        // fall through to polling
+      }
+      if (finished) return;
+    }
+
+    while (true) {
+      final update = await deviceScanProgress();
+      yield update;
+      if (update.isTerminal || update.isIdle) return;
+      await Future<void>.delayed(pollInterval);
+    }
+  }
+
+  Stream<FullScanProgress> _deviceScanEvents() async* {
+    final request = http.Request('GET', _uri('/api/fullscan/events'));
+    request.headers.addAll(_headers());
+    request.headers['Accept'] = 'text/event-stream';
+
+    final response = await _http.send(request);
+    if (response.statusCode != 200) {
+      throw ApiException('Live progress is not available (${response.statusCode}).', response.statusCode);
+    }
+
+    await for (final event in parseSseStream(response.stream)) {
+      if (event.event != 'progress' && event.event != 'done') continue;
+      final decoded = jsonDecode(event.data);
+      if (decoded is Map) yield FullScanProgress.fromJson(Map<String, dynamic>.from(decoded));
+    }
+  }
+
+  Future<List<DeviceQuarantineEntry>> deviceQuarantine() async {
+    final payload = mapFrom(await _send('GET', '/api/fullscan/quarantine'));
+    return List<dynamic>.from(payload['entries'] as List? ?? const [])
+        .whereType<Map>()
+        .map((item) => DeviceQuarantineEntry.fromJson(Map<String, dynamic>.from(item)))
+        .toList();
+  }
+
+  /// Acts on findings from any saved scan. [action] is `quarantine`, `delete`, `kill_process` or
+  /// `dismiss`; each outcome may carry a `warning` (for example the Windows lock failed).
+  /// Throws [ApiException] with code `confirmation_required` unless [confirmed] is true.
+  Future<RemediationResponse> remediate({
+    required List<String> findingIds,
+    required String action,
+    required bool confirmed,
+    bool terminateRunning = false,
+  }) async =>
+      RemediationResponse.fromJson(mapFrom(await _send('POST', '/api/remediate', body: {
+        'confirmed': confirmed,
+        'findingIds': findingIds,
+        'action': action,
+        'terminateRunning': terminateRunning,
+      })));
+
+  /// Restores or permanently deletes quarantined files. [action] is `restore` or `permanent_delete`.
+  Future<RemediationResponse> manageDeviceQuarantine({
+    required List<String> quarantineIds,
+    required String action,
+    required bool confirmed,
+  }) async =>
+      RemediationResponse.fromJson(mapFrom(await _send('POST', '/api/remediate', body: {
+        'confirmed': confirmed,
+        'quarantineIds': quarantineIds,
+        'action': action,
+      })));
 
   Future<void> quarantineThreat(String scanId, String threatId) async {
     await _send('POST', '/api/threats/$scanId/$threatId/quarantine');

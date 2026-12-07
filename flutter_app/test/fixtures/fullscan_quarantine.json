@@ -1,0 +1,32 @@
+{
+  "entries": [
+    {
+      "id": "696058bf-e0c1-4f69-9e61-c619f89e27a5",
+      "scanId": "12284d30-b4ee-413b-80ab-2d3f763cc175",
+      "threatId": "463b251c-b105-40ea-93de-6df420215d4e",
+      "name": "install.sh",
+      "originalPath": "/Users/asha/home/Downloads/install.sh",
+      "storedName": "3a6517a1-5434-43a4-98f4-4c3db18616d8.quarantine",
+      "sha256": "6789df56b2212526ceabb4a8cb2ce7a9664a80ecd884b56a6f1e760c847a387b",
+      "severity": "high",
+      "size": 48,
+      "reasons": [
+        {
+          "id": "download-execute",
+          "title": "Downloads and runs code",
+          "severity": "high",
+          "detail": "A script downloads content and pipes it directly into an interpreter.",
+          "recommendation": "Open the script in a text editor and verify the source before running it."
+        }
+      ],
+      "quarantinedAt": "2026-12-07T12:15:41.808Z",
+      "acl": {
+        "ok": false,
+        "supported": true,
+        "action": "harden",
+        "platform": "win32",
+        "message": "icacls could not lock the file: Access is denied."
+      }
+    }
+  ]
+}

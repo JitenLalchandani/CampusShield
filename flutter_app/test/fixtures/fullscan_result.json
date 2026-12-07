@@ -1,0 +1,72 @@
+{
+  "id": "c5f6f407-79fc-4364-8c78-d4960a1cd2c2",
+  "scanId": "c5f6f407-79fc-4364-8c78-d4960a1cd2c2",
+  "mode": "quick",
+  "deviceType": "macos",
+  "startedAt": "2026-12-07T12:15:40.752Z",
+  "finishedAt": "2026-12-07T12:15:41.805Z",
+  "overallStatus": "critical",
+  "score": 30,
+  "openCount": 2,
+  "findings": [
+    {
+      "id": "c5f6f407-1",
+      "dismissed": false,
+      "category": "file",
+      "scanId": "12284d30-b4ee-413b-80ab-2d3f763cc175",
+      "threatId": "463b251c-b105-40ea-93de-6df420215d4e",
+      "targetPath": "/Users/asha/home/Downloads/install.sh",
+      "sha256": "6789df56b2212526ceabb4a8cb2ce7a9664a80ecd884b56a6f1e760c847a387b",
+      "severity": "high",
+      "title": "install.sh",
+      "reason": "A script downloads content and pipes it directly into an interpreter.",
+      "evidence": "A script downloads content and pipes it directly into an interpreter.",
+      "allowedActions": [
+        "quarantine",
+        "delete",
+        "dismiss"
+      ]
+    },
+    {
+      "id": "c5f6f407-2",
+      "dismissed": false,
+      "category": "posture",
+      "checkId": "filevault",
+      "severity": "high",
+      "title": "FileVault is off",
+      "reason": "Disk encryption is off.",
+      "evidence": "macOS check \"filevault\" reported fail.",
+      "guide": "Turn on FileVault.",
+      "allowedActions": [
+        "dismiss"
+      ]
+    }
+  ],
+  "notChecked": [
+    {
+      "id": "network",
+      "title": "Network audit",
+      "reason": "connections.connections is not iterable"
+    },
+    {
+      "id": "gatekeeper",
+      "title": "Gatekeeper",
+      "reason": "Could not be read on this computer."
+    }
+  ],
+  "coverage": {
+    "roots": [
+      "/var/folders/tmp",
+      "/var/var/folders/tmp",
+      "/Library/LaunchAgents",
+      "/Library/LaunchDaemons"
+    ],
+    "filesScanned": 2264,
+    "permissionSkipped": 0,
+    "protectedSkipped": 0,
+    "truncated": false,
+    "stopReason": null,
+    "errors": []
+  },
+  "cancelled": false
+}

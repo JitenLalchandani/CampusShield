@@ -1,0 +1,13 @@
+{
+  "id": "f06df2e5-87c5-4225-9aef-1ae24b777e1b",
+  "status": "scanning",
+  "mode": "full",
+  "deviceType": "macos",
+  "scannedCount": 2000,
+  "currentPath": "/Users/asha/Documents",
+  "findingsCount": 0,
+  "phase": "files",
+  "startedAt": "2026-12-07T12:15:41.846Z",
+  "finishedAt": null,
+  "error": null
+}

@@ -1,0 +1,36 @@
+{
+  "id": "f06df2e5-87c5-4225-9aef-1ae24b777e1b",
+  "scanId": "f06df2e5-87c5-4225-9aef-1ae24b777e1b",
+  "mode": "full",
+  "deviceType": "macos",
+  "startedAt": "2026-12-07T12:15:41.846Z",
+  "finishedAt": "2026-12-07T12:15:42.297Z",
+  "overallStatus": "unverified",
+  "score": null,
+  "openCount": 0,
+  "findings": [],
+  "notChecked": [
+    {
+      "id": "cancelled",
+      "title": "Running programs, network and security settings",
+      "reason": "The scan was stopped before these were checked."
+    }
+  ],
+  "coverage": {
+    "roots": [
+      "/Users/asha",
+      "/Applications",
+      "/Library/LaunchAgents",
+      "/Library/LaunchDaemons",
+      "/tmp",
+      "/var/tmp"
+    ],
+    "filesScanned": 4812,
+    "permissionSkipped": 3,
+    "protectedSkipped": 1,
+    "truncated": true,
+    "stopReason": "cancelled",
+    "errors": []
+  },
+  "cancelled": true
+}

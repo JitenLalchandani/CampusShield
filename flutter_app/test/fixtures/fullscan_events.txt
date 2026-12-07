@@ -1,0 +1,45 @@
+event: progress
+data: {"id":null,"status":"idle","mode":null,"deviceType":null,"scannedCount":0,"currentPath":null,"findingsCount":0,"phase":null,"startedAt":null,"finishedAt":null,"error":null}
+
+event: progress
+data: {"id":"c5f6f407-79fc-4364-8c78-d4960a1cd2c2","status":"scanning","mode":"quick","deviceType":"macos","scannedCount":0,"currentPath":null,"findingsCount":0,"phase":"starting","startedAt":"2026-12-07T12:15:40.752Z","finishedAt":null,"error":null}
+
+event: progress
+data: {"id":"c5f6f407-79fc-4364-8c78-d4960a1cd2c2","status":"scanning","mode":"quick","deviceType":"macos","scannedCount":0,"currentPath":null,"findingsCount":0,"phase":"files","startedAt":"2026-12-07T12:15:40.752Z","finishedAt":null,"error":null}
+
+event: progress
+data: {"id":"c5f6f407-79fc-4364-8c78-d4960a1cd2c2","status":"scanning","mode":"quick","deviceType":"macos","scannedCount":0,"currentPath":null,"findingsCount":0,"phase":"files","startedAt":"2026-12-07T12:15:40.752Z","finishedAt":null,"error":null}
+
+event: progress
+data: {"id":"c5f6f407-79fc-4364-8c78-d4960a1cd2c2","status":"scanning","mode":"quick","deviceType":"macos","scannedCount":1,"currentPath":"/var/folders/tmp","findingsCount":0,"phase":"files","startedAt":"2026-12-07T12:15:40.752Z","finishedAt":null,"error":null}
+
+event: progress
+data: {"id":"c5f6f407-79fc-4364-8c78-d4960a1cd2c2","status":"scanning","mode":"quick","deviceType":"macos","scannedCount":485,"currentPath":"/var/folders/tmp/cs-shield-test-agvOEH","findingsCount":0,"phase":"files","startedAt":"2026-12-07T12:15:40.752Z","finishedAt":null,"error":null}
+
+event: progress
+data: {"id":"c5f6f407-79fc-4364-8c78-d4960a1cd2c2","status":"scanning","mode":"quick","deviceType":"macos","scannedCount":485,"currentPath":"/var/folders/tmp/cs-shield-test-agvOEH","findingsCount":0,"phase":"files","startedAt":"2026-12-07T12:15:40.752Z","finishedAt":null,"error":null}
+
+event: progress
+data: {"id":"c5f6f407-79fc-4364-8c78-d4960a1cd2c2","status":"scanning","mode":"quick","deviceType":"macos","scannedCount":1020,"currentPath":"/var/folders/tmp/cs-docker-EayzDu","findingsCount":0,"phase":"files","startedAt":"2026-12-07T12:15:40.752Z","finishedAt":null,"error":null}
+
+event: progress
+data: {"id":"c5f6f407-79fc-4364-8c78-d4960a1cd2c2","status":"scanning","mode":"quick","deviceType":"macos","scannedCount":1020,"currentPath":"/var/folders/tmp/cs-docker-EayzDu","findingsCount":0,"phase":"files","startedAt":"2026-12-07T12:15:40.752Z","finishedAt":null,"error":null}
+
+event: progress
+data: {"id":"c5f6f407-79fc-4364-8c78-d4960a1cd2c2","status":"scanning","mode":"quick","deviceType":"macos","scannedCount":1532,"currentPath":"/var/folders/tmp/cs-shield-test-qmHlgn","findingsCount":0,"phase":"files","startedAt":"2026-12-07T12:15:40.752Z","finishedAt":null,"error":null}
+
+event: progress
+data: {"id":"c5f6f407-79fc-4364-8c78-d4960a1cd2c2","status":"scanning","mode":"quick","deviceType":"macos","scannedCount":2264,"currentPath":"/var/folders/tmp/cs-shield-test-qmHlgn","findingsCount":1,"phase":"files","startedAt":"2026-12-07T12:15:40.752Z","finishedAt":null,"error":null}
+
+event: progress
+data: {"id":"c5f6f407-79fc-4364-8c78-d4960a1cd2c2","status":"scanning","mode":"quick","deviceType":"macos","scannedCount":2264,"currentPath":"/var/folders/tmp/cs-shield-test-qmHlgn","findingsCount":1,"phase":"processes","startedAt":"2026-12-07T12:15:40.752Z","finishedAt":null,"error":null}
+
+event: progress
+data: {"id":"c5f6f407-79fc-4364-8c78-d4960a1cd2c2","status":"scanning","mode":"quick","deviceType":"macos","scannedCount":2264,"currentPath":"/var/folders/tmp/cs-shield-test-qmHlgn","findingsCount":1,"phase":"network","startedAt":"2026-12-07T12:15:40.752Z","finishedAt":null,"error":null}
+
+event: progress
+data: {"id":"c5f6f407-79fc-4364-8c78-d4960a1cd2c2","status":"scanning","mode":"quick","deviceType":"macos","scannedCount":2264,"currentPath":"/var/folders/tmp/cs-shield-test-qmHlgn","findingsCount":1,"phase":"posture","startedAt":"2026-12-07T12:15:40.752Z","finishedAt":null,"error":null}
+
+event: done
+data: {"id":"c5f6f407-79fc-4364-8c78-d4960a1cd2c2","status":"complete","mode":"quick","deviceType":"macos","scannedCount":2264,"currentPath":"/var/folders/tmp/cs-shield-test-qmHlgn","findingsCount":2,"phase":"done","startedAt":"2026-12-07T12:15:40.752Z","finishedAt":"2026-12-07T12:15:41.805Z","error":null}
+

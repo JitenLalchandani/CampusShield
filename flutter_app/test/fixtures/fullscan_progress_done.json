@@ -1,0 +1,13 @@
+{
+  "id": "c5f6f407-79fc-4364-8c78-d4960a1cd2c2",
+  "status": "complete",
+  "mode": "quick",
+  "deviceType": "macos",
+  "scannedCount": 2264,
+  "currentPath": "/var/folders/tmp/cs-shield-test-qmHlgn",
+  "findingsCount": 2,
+  "phase": "done",
+  "startedAt": "2026-12-07T12:15:40.752Z",
+  "finishedAt": "2026-12-07T12:15:41.805Z",
+  "error": null
+}

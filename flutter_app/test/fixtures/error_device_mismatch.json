@@ -1,0 +1,4 @@
+{
+  "error": "This computer runs macos, so it cannot scan a windows device. Switch the device type or run CampusShield on that computer.",
+  "code": "device_mismatch"
+}

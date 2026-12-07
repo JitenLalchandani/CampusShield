@@ -438,10 +438,10 @@ function fakeApp() {
     routes,
     get: add("GET"),
     post: add("POST"),
-    async call(method, route, { body, apiRole, localApp, session, user, address = "127.0.0.1" } = {}) {
+    async call(method, route, { body, query = {}, apiRole, localApp, session, user, address = "127.0.0.1" } = {}) {
       const handler = routes.get(`${method} ${route}`);
       assert.ok(handler, `route ${method} ${route} is registered`);
-      const req = Object.assign(new EventEmitter(), { body, query: {}, headers: { host: "127.0.0.1:3000" }, apiRole, localApp, session, user, params: {}, socket: { remoteAddress: address } });
+      const req = Object.assign(new EventEmitter(), { body, query, headers: { host: "127.0.0.1:3000" }, apiRole, localApp, session, user, params: {}, socket: { remoteAddress: address } });
       const out = { status: 200, body: null, headers: {}, chunks: [] };
       const res = {
         setHeader: (name, value) => { out.headers[name] = value; },
@@ -511,11 +511,37 @@ test("cancelling a running scan stops it, skips later phases and keeps what was 
 
     const result = await service.lastResult();
     assert.equal(result.cancelled, true);
+    assert.equal(result.overallStatus, "unverified", "a stopped scan is never reported as safe");
+    assert.equal(result.score, null);
     assert.equal(result.coverage.stopReason, "cancelled");
     assert.equal(result.coverage.filesScanned, 12);
     assert.ok(result.notChecked.some(item => item.id === "cancelled"));
     assert.equal(processCalls, 0, "programs and network were not checked after the stop");
     assert.ok(phases.includes("stopping"));
+  });
+});
+
+test("history lists saved scans without findings, newest first, and a result can be fetched by id", async () => {
+  await tempDir(async dataDir => {
+    const { root } = await seed(dataDir);
+    const { scanner, service } = build(dataDir, await createStore({ dataDir }));
+    const app = fakeApp();
+    registerFullScanRoutes(app, { fullScan: service, isAllowedOrigin: () => false });
+
+    try {
+      const first = await service.runFullDeviceScan({ mode: "quick", deviceType: "linux", customRoots: [root] });
+      const second = await service.runFullDeviceScan({ mode: "quick", deviceType: "android" });
+
+      const { body } = await app.call("GET", "/api/fullscan/history");
+      assert.deepEqual(body.scans.map(item => item.scanId), [second.scanId, first.scanId]);
+      assert.ok(body.scans.every(item => !("findings" in item) && typeof item.findingsCount === "number"));
+      assert.ok(body.scans[1].findingsCount >= 1);
+
+      const fetched = await app.call("GET", "/api/fullscan/result", { query: { id: first.scanId } });
+      assert.equal(fetched.body.findings.length, first.findings.length);
+    } finally {
+      await scanner.close();
+    }
   });
 });
 

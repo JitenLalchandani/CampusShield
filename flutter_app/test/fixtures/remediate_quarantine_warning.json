@@ -1,0 +1,16 @@
+{
+  "results": [
+    {
+      "id": "c5f6f407-1",
+      "action": "quarantine",
+      "target": "/Users/asha/home/Downloads/install.sh",
+      "ok": true,
+      "quarantineId": "696058bf-e0c1-4f69-9e61-c619f89e27a5",
+      "stopped": [],
+      "warning": "The file was moved, but Windows permissions could not be locked: icacls could not lock the file: Access is denied."
+    }
+  ],
+  "overallStatus": "at_risk",
+  "score": 80,
+  "openCount": 1
+}

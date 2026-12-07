@@ -149,8 +149,10 @@ function createFullScanService({
     record.openCount = verdict.openCount;
 
     if (isDesktop(record.deviceType)) {
-      record.overallStatus = verdict.overallStatus;
-      record.score = verdict.score;
+      // A scan that was stopped early never says "safe": part of the device was not checked.
+      const stopped = record.cancelled === true && verdict.overallStatus === "safe";
+      record.overallStatus = stopped ? "unverified" : verdict.overallStatus;
+      record.score = stopped ? null : verdict.score;
     }
 
     return verdict;
@@ -365,8 +367,8 @@ function createFullScanService({
           startedAt: current.startedAt,
           finishedAt: new Date().toISOString(),
           // Phones are never "safe": nothing on them was read.
-          overallStatus: isDesktop(type) ? verdict.overallStatus : "unverified",
-          score: isDesktop(type) ? verdict.score : null,
+          overallStatus: isDesktop(type) && !(cancelRequested && verdict.overallStatus === "safe") ? verdict.overallStatus : "unverified",
+          score: isDesktop(type) && !(cancelRequested && verdict.overallStatus === "safe") ? verdict.score : null,
           openCount: verdict.openCount,
           findings,
           notChecked: raw.notChecked,
@@ -420,6 +422,21 @@ function createFullScanService({
       progress: progress(),
       hasResult: Boolean(result)
     };
+  }
+
+  // Saved scans without their findings, newest first, at most 50.
+  async function history(limit = 50) {
+    await loadLatest();
+    const max = Math.min(Math.max(Number(limit) || 50, 1), 50);
+    const saved = store?.fullScans ? await store.fullScans.all(max).catch(() => []) : result ? [result] : [];
+
+    return saved.map(({ findings, ...rest }) => ({ ...rest, findingsCount: findings.length }));
+  }
+
+  async function resultById(id) {
+    await loadLatest();
+    if (!id || result?.scanId === id) return result;
+    return store?.fullScans ? store.fullScans.get(id).catch(() => null) : null;
   }
 
   async function lastResult() {
@@ -639,6 +656,8 @@ function createFullScanService({
     status,
     progress,
     lastResult,
+    history,
+    resultById,
     remediate,
     listQuarantine,
     manageQuarantine,
