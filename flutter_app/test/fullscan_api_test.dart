@@ -127,7 +127,7 @@ void main() {
     test('sends the consent flag and returns the ACL warning', () async {
       late Map<String, dynamic> body;
       final api = clientFor(MockClient((req) async {
-        body = jsonDecode((req as http.Request).body) as Map<String, dynamic>;
+        body = jsonDecode(req.body) as Map<String, dynamic>;
         return json('remediate_quarantine_warning.json');
       }));
 
@@ -157,7 +157,7 @@ void main() {
     test('restore uses quarantineIds', () async {
       late Map<String, dynamic> body;
       final api = clientFor(MockClient((req) async {
-        body = jsonDecode((req as http.Request).body) as Map<String, dynamic>;
+        body = jsonDecode(req.body) as Map<String, dynamic>;
         return json('remediate_dismiss.json');
       }));
       await api.manageDeviceQuarantine(quarantineIds: ['q1'], action: 'restore', confirmed: true);

@@ -173,8 +173,9 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
         terminateRunning: decision.terminateRunning,
       );
       if (!mounted) return;
-      setState(() => _outcomes = response.results);
       if (_result != null) await _openScan(_result!.id);
+      if (!mounted) return;
+      setState(() => _outcomes = response.results);
     } on ApiException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } finally {
