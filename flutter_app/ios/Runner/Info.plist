@@ -30,7 +30,9 @@
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
-	</dict>
+		<key>NSFaceIDUsageDescription</key>
+	<string>Used by CampusShield to verify device biometric security posture.</string>
+</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>CampusShield connects to the CampusShield server you run on your own network.</string>
 	<key>UIApplicationSceneManifest</key>

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api.dart';
 import '../app_state.dart';
 import '../fullscan_models.dart';
+import '../services/mobile_audit_service.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 
@@ -128,6 +129,21 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
       _error = null;
       _outcomes = [];
     });
+    if (MobileAuditService.isMobilePlatform) {
+      try {
+        final result = await MobileAuditService().runAudit();
+        if (!mounted) return;
+        setState(() {
+          _result = result;
+          _progress = null;
+        });
+      } catch (error) {
+        if (mounted) setState(() => _error = error.toString());
+      } finally {
+        if (mounted) setState(() => _starting = false);
+      }
+      return;
+    }
     try {
       final started = await _api.startDeviceScan(mode: _mode);
       if (!mounted) return;

@@ -7,10 +7,14 @@ environment:
   sdk: ">=3.8.0 <4.0.0"
 
 dependencies:
+  app_settings: ^9.1.0
+  device_info_plus: ^13.3.0
   flutter:
     sdk: flutter
   http: ^1.2.2
+  local_auth: ^3.0.2
   material_ui: ^1.11.0
+  safe_device: ^1.4.1
   shared_preferences: ^2.3.2
 
 dev_dependencies:
