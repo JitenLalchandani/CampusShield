@@ -231,7 +231,7 @@ class _CameraViewState extends State<_CameraView> {
           }
         }
       },
-      errorBuilder: (context, error) => const Center(
+      errorBuilder: (context, error, child) => const Center(
         child: Padding(
           padding: EdgeInsets.all(16),
           child: Text(
