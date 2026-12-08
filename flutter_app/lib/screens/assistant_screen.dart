@@ -156,7 +156,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       return;
     }
     if (action.kind == 'open-settings' || action.kind == 'schedule-scan') {
-      widget.onNavigate(6);
+      widget.onNavigate(7);
       return;
     }
     if (action.kind == 'open-exposure') {
@@ -632,7 +632,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   ),
                   const SizedBox(height: 8),
                   TextButton.icon(
-                    onPressed: () => widget.onNavigate(6),
+                    onPressed: () => widget.onNavigate(7),
                     icon: const Icon(Icons.tune_rounded, size: 18),
                     label: const Text('Open AI settings'),
                   ),

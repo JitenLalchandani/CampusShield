@@ -1,0 +1,18 @@
+{
+  "verdict": "no-signs",
+  "score": 0,
+  "warnScore": 40,
+  "host": "github.com",
+  "registrable": "github.com",
+  "schemeAdded": false,
+  "signals": [],
+  "list": null,
+  "notChecked": [
+    "The page itself was not opened, so its content was not looked at.",
+    "Redirects were not followed, so a shortened or forwarding link's real destination is unknown.",
+    "No outside reputation service was asked about this link."
+  ],
+  "approximate": "The registrable domain is a best guess from a short built-in list of two-part endings.",
+  "listsInUse": true,
+  "logged": false
+}

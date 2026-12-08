@@ -1,0 +1,29 @@
+{
+  "verdict": "warn",
+  "score": 50,
+  "warnScore": 40,
+  "host": "192.168.1.5",
+  "registrable": "192.168.1.5",
+  "schemeAdded": false,
+  "signals": [
+    {
+      "id": "ip-host",
+      "points": 40,
+      "detail": "The link uses a numeric address instead of a website name."
+    },
+    {
+      "id": "no-tls",
+      "points": 10,
+      "detail": "The link does not use HTTPS, so anything typed on it is sent unprotected."
+    }
+  ],
+  "list": null,
+  "notChecked": [
+    "The page itself was not opened, so its content was not looked at.",
+    "Redirects were not followed, so a shortened or forwarding link's real destination is unknown.",
+    "No outside reputation service was asked about this link."
+  ],
+  "approximate": "The registrable domain is a best guess from a short built-in list of two-part endings.",
+  "listsInUse": true,
+  "logged": true
+}

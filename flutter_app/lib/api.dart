@@ -359,6 +359,10 @@ class ApiClient {
         'action': action,
       })));
 
+  /// Asks the server to judge a link. Send only the site address (see `siteAddressOnly`).
+  Future<Map<String, dynamic>> checkLink(String url) async =>
+      mapFrom(await _send('POST', '/api/web/check', body: {'url': url}, timeout: const Duration(seconds: 8)));
+
   Future<void> quarantineThreat(String scanId, String threatId) async {
     await _send('POST', '/api/threats/$scanId/$threatId/quarantine');
   }

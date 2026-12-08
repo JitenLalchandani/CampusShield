@@ -1,12 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
+import '../services/link_inspector_service.dart';
 import '../theme.dart';
 import 'activity_screen.dart';
 import 'assistant_screen.dart';
 import 'coverage_screen.dart';
 import 'device_scan_screen.dart';
 import 'protection_screen.dart';
+import 'qr_scanner_screen.dart';
 import 'settings_screen.dart';
 import 'threats_screen.dart';
 
@@ -21,6 +23,7 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   int _index = 0;
+  late final _links = LinkInspectorService.forApi(widget.state.api);
   bool _listening = false;
 
   @override
@@ -148,6 +151,7 @@ class _ShellState extends State<Shell> {
         ActivityScreen(state: widget.state),
         CoverageScreen(state: widget.state),
         DeviceScanScreen(state: widget.state),
+        QrScannerScreen(service: _links, active: _index == _linksIndex),
         SettingsScreen(state: widget.state),
       ],
     );
@@ -161,6 +165,8 @@ class _Destination {
   final IconData icon;
 }
 
+const _linksIndex = 6;
+
 const _destinations = [
   _Destination('Assistant', Icons.auto_awesome_outlined),
   _Destination('Protection', Icons.shield_outlined),
@@ -168,6 +174,7 @@ const _destinations = [
   _Destination('Activity', Icons.history_rounded),
   _Destination('Coverage', Icons.grid_view_rounded),
   _Destination('Device', Icons.radar_rounded),
+  _Destination('Links', Icons.qr_code_scanner_rounded),
   _Destination('Settings', Icons.settings_outlined),
 ];
 

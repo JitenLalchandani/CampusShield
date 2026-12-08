@@ -33,6 +33,8 @@
 		<key>NSFaceIDUsageDescription</key>
 	<string>Used by CampusShield to verify device biometric security posture.</string>
 </dict>
+	<key>NSCameraUsageDescription</key>
+	<string>CampusShield uses the camera only to scan QR codes so it can check the link before you open it.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>CampusShield connects to the CampusShield server you run on your own network.</string>
 	<key>UIApplicationSceneManifest</key>
