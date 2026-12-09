@@ -27,6 +27,14 @@ function registerFullScanRoutes(app, { fullScan, isAllowedOrigin }) {
     return res.json(result);
   }));
 
+  // A phone sends the audit it ran on itself. Members may do this for their own devices; read-only
+  // viewer tokens may not.
+  app.post("/api/mobilescan", handle(async (req, res) => {
+    const caller = requireMutation(req, { allowMember: true });
+    const saved = await fullScan.submitMobile(req.body, { callerKey: caller.key, callerLabel: caller.label });
+    res.status(saved.duplicate ? 200 : 201).json(saved);
+  }));
+
   app.post("/api/fullscan/start", handle(async (req, res) => {
     requireMutation(req);
     const progress = fullScan.start({ mode: req.body?.mode || "quick", deviceType: deviceFor(req), customRoots: req.body?.customRoots });

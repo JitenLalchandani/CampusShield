@@ -16,10 +16,18 @@ class DeviceScanScreen extends StatefulWidget {
     super.key,
     required this.state,
     this.pollInterval = const Duration(seconds: 1),
+    this.mobileAudit,
+    this.mobilePlatform,
   });
 
   final AppState state;
   final Duration pollInterval;
+
+  /// Runs the on-device audit on a phone. Defaults to [MobileAuditService].
+  final Future<DeviceScanResult> Function()? mobileAudit;
+
+  /// Overrides platform detection (for tests).
+  final bool? mobilePlatform;
 
   @override
   State<DeviceScanScreen> createState() => _DeviceScanScreenState();
@@ -38,6 +46,8 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
   String? _busyFinding;
   List<RemediationOutcome> _outcomes = [];
   String _mode = 'quick';
+  bool _syncing = false;
+  String? _syncNotice;
 
   ApiClient get _api => widget.state.api;
 
@@ -129,14 +139,16 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
       _error = null;
       _outcomes = [];
     });
-    if (MobileAuditService.isMobilePlatform) {
+    if (widget.mobilePlatform ?? MobileAuditService.isMobilePlatform) {
       try {
-        final result = await MobileAuditService().runAudit();
+        final result = await (widget.mobileAudit ?? MobileAuditService().runAudit)();
         if (!mounted) return;
         setState(() {
           _result = result;
           _progress = null;
+          _syncNotice = null;
         });
+        await _syncMobile(result);
       } catch (error) {
         if (mounted) setState(() => _error = error.toString());
       } finally {
@@ -154,6 +166,36 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
     } finally {
       if (mounted) setState(() => _starting = false);
     }
+  }
+
+  /// Saves a phone's own scan on the server so it shows up in history on every device. The scan
+  /// stays on screen either way; a failed sync only adds a notice.
+  Future<void> _syncMobile(DeviceScanResult local) async {
+    if (mounted) setState(() => _syncing = true);
+    try {
+      final saved = await _api.submitMobileScan(local);
+      if (!mounted) return;
+      setState(() {
+        _result = saved;
+        _syncNotice = null;
+      });
+      await _loadHistory(openLatest: false);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _syncNotice = _syncMessage(error));
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  String _syncMessage(ApiException error) {
+    if (error.status == 0) {
+      return 'The server could not be reached, so this scan is saved on this phone only and is not in your scan history.';
+    }
+    if (error.status == 401 || error.status == 403) {
+      return 'This scan is shown here but was not saved to the server: ${error.message}';
+    }
+    return 'This scan is shown here but the server did not save it: ${error.message}';
   }
 
   Future<void> _cancel() async {
@@ -247,6 +289,18 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
         if (_error != null) ...[
           ErrorBanner(message: _error!, onRetry: () => setState(() => _error = null)),
           const SizedBox(height: 16),
+        ],
+        if (_syncNotice != null && _result != null) ...[
+          InfoNote(text: _syncNotice!, icon: Icons.cloud_off_outlined, tone: CsColors.amber),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _syncing ? null : () => _syncMobile(_result!),
+              icon: const Icon(Icons.sync_rounded, size: 17),
+              label: Text(_syncing ? 'Saving…' : 'Try saving again'),
+            ),
+          ),
+          const SizedBox(height: 8),
         ],
         ..._outcomeBanners(),
         if (_progress != null && !_progress!.isIdle) ...[

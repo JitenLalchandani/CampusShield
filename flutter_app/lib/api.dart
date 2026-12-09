@@ -363,6 +363,13 @@ class ApiClient {
   Future<Map<String, dynamic>> checkLink(String url) async =>
       mapFrom(await _send('POST', '/api/web/check', body: {'url': url}, timeout: const Duration(seconds: 8)));
 
+  /// Saves a scan this phone ran on itself into the server's scan history. Returns the saved scan,
+  /// which has the server's id. Sending the same scan again returns the one already saved.
+  Future<DeviceScanResult> submitMobileScan(DeviceScanResult result) async {
+    final payload = mapFrom(await _send('POST', '/api/mobilescan', body: result.toJson()));
+    return DeviceScanResult.fromJson(mapFrom(payload['scan']));
+  }
+
   Future<void> quarantineThreat(String scanId, String threatId) async {
     await _send('POST', '/api/threats/$scanId/$threatId/quarantine');
   }

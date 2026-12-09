@@ -17,6 +17,7 @@ const { collectNetworkPosture } = require("../networkAudit");
 const { listRemovableDrives } = require("../usb/drives");
 const { createAuditChain } = require("./auditChain");
 const { mobileFindings } = require("./mobile");
+const { validateMobileScan } = require("./mobileScan");
 const { auditProcesses, collectProcesses } = require("./processes");
 const { runPosture } = require("./posture");
 const { scanRootsFor } = require("./roots");
@@ -131,7 +132,9 @@ function createFullScanService({
   async function loadLatest() {
     if (loaded || result || !store?.fullScans) return;
     loaded = true;
-    const [latest] = await store.fullScans.all(1).catch(() => []);
+    // A phone's own audit is saved here too, but it is not a scan of this computer.
+    const saved = await store.fullScans.all(50).catch(() => []);
+    const latest = saved.find(record => record.mode !== "mobile_audit");
     if (latest) result = latest;
   }
 
@@ -433,6 +436,72 @@ function createFullScanService({
     return saved.map(({ findings, ...rest }) => ({ ...rest, findingsCount: findings.length }));
   }
 
+  // A scan a phone ran on itself. The server checks it, gives it its own id, and keeps it in the same
+  // 50-scan history. Nothing in it can be used to change this computer.
+  const mobileAttempts = new Map();
+
+  async function submitMobile(body, { callerKey = "anonymous", callerLabel = "" } = {}) {
+    const cutoff = Date.now() - 10 * 60 * 1000;
+    const recent = (mobileAttempts.get(callerKey) || []).filter(time => time > cutoff);
+
+    if (recent.length >= 10) {
+      mobileAttempts.set(callerKey, recent);
+      throw httpError("Too many phone scans in ten minutes. Wait a while and try again.", 429);
+    }
+
+    const valid = validateMobileScan(body);
+
+    if (!store?.fullScans) throw httpError("Scan history is not available on this server.", 503);
+
+    if (valid.clientScanId) {
+      const existing = (await store.fullScans.all(50)).find(record => record.clientScanId === valid.clientScanId && record.deviceType === valid.deviceType);
+      if (existing) return { duplicate: true, scan: existing };
+    }
+
+    recent.push(Date.now());
+    mobileAttempts.set(callerKey, recent);
+
+    const id = crypto.randomUUID();
+    const findings = valid.findings.map((item, index) => ({
+      id: `${id.slice(0, 8)}-${index + 1}`,
+      ...item,
+      targetPath: null,
+      pid: null,
+      exe: null,
+      sha256: null,
+      runningPids: [],
+      allowedActions: [],
+      dismissed: false,
+      resolved: null
+    }));
+
+    const record = {
+      id,
+      scanId: id,
+      clientScanId: valid.clientScanId,
+      mode: valid.mode,
+      deviceType: valid.deviceType,
+      startedAt: valid.startedAt,
+      finishedAt: valid.finishedAt,
+      overallStatus: valid.overallStatus,
+      score: valid.score,
+      openCount: findings.length,
+      findings,
+      notChecked: valid.notChecked,
+      coverage: valid.coverage,
+      cancelled: false
+    };
+
+    const saved = await store.fullScans.upsert(record);
+    await audit({
+      kind: "scan",
+      message: `Phone audit saved (${valid.deviceType}): ${findings.length} finding${findings.length === 1 ? "" : "s"}, status ${valid.overallStatus}${callerLabel ? ` (${callerLabel})` : ""}`,
+      severity: findings.length ? "LOW" : null
+    });
+
+    return { duplicate: false, scan: saved };
+  }
+
   async function resultById(id) {
     await loadLatest();
     if (!id || result?.scanId === id) return result;
@@ -658,6 +727,7 @@ function createFullScanService({
     lastResult,
     history,
     resultById,
+    submitMobile,
     remediate,
     listQuarantine,
     manageQuarantine,

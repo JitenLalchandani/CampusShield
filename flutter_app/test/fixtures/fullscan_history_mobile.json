@@ -1,0 +1,38 @@
+{
+  "scans": [
+    {
+      "id": "443bc1c5-57ff-4697-9b2a-e90eb24cd99a",
+      "scanId": "443bc1c5-57ff-4697-9b2a-e90eb24cd99a",
+      "clientScanId": "mobile-1796724002000",
+      "mode": "mobile_audit",
+      "deviceType": "android",
+      "startedAt": "2026-12-08T10:00:00.000Z",
+      "finishedAt": "2026-12-08T10:00:02.000Z",
+      "overallStatus": "at_risk",
+      "score": 85,
+      "openCount": 1,
+      "notChecked": [
+        {
+          "id": "mobile-os-patch",
+          "title": "OS patch level",
+          "reason": "Not exposed on this device."
+        }
+      ],
+      "coverage": {
+        "roots": [
+          "device_integrity",
+          "auth_posture",
+          "os_patch"
+        ],
+        "filesScanned": 3,
+        "permissionSkipped": 0,
+        "protectedSkipped": 0,
+        "truncated": false,
+        "stopReason": null
+      },
+      "cancelled": false,
+      "findingsTruncated": false,
+      "findingsCount": 1
+    }
+  ]
+}

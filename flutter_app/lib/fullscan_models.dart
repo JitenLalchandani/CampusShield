@@ -87,6 +87,8 @@ class NotChecked {
   final String title;
   final String reason;
 
+  Map<String, dynamic> toJson() => {'id': id, 'title': title, 'reason': reason};
+
   factory NotChecked.fromJson(Map<String, dynamic> json) => NotChecked(
         id: _str(json['id']),
         title: _str(json['title'], 'Not checked'),
@@ -112,6 +114,15 @@ class ScanCoverage {
   final String? stopReason;
 
   bool get wasCancelled => stopReason == 'cancelled';
+
+  Map<String, dynamic> toJson() => {
+        'roots': roots,
+        'filesScanned': filesScanned,
+        'permissionSkipped': permissionSkipped,
+        'protectedSkipped': protectedSkipped,
+        'truncated': truncated,
+        'stopReason': stopReason,
+      };
 
   factory ScanCoverage.fromJson(Map<String, dynamic> json) => ScanCoverage(
         roots: _strings(json['roots']),
@@ -184,6 +195,17 @@ class DeviceFinding {
     return title;
   }
 
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'category': category,
+        'severity': severity,
+        'title': title,
+        'reason': reason,
+        'evidence': evidence,
+        'steps': steps,
+        'guide': guide,
+      };
+
   factory DeviceFinding.fromJson(Map<String, dynamic> json) => DeviceFinding(
         id: _str(json['id']),
         category: _str(json['category'], 'file'),
@@ -252,6 +274,25 @@ class DeviceScanResult {
 
   List<DeviceFinding> get openFindings => findings.where((f) => f.isOpen).toList();
   List<DeviceFinding> get cleanable => findings.where((f) => f.isCleanable).toList();
+
+  /// The body for `POST /api/mobilescan`. Only what the phone measured is sent: no file paths,
+  /// process ids or actions. The server gives the saved scan its own id.
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'mode': mode,
+        'deviceType': deviceType,
+        'startedAt': startedAt?.toUtc().toIso8601String(),
+        'finishedAt': finishedAt?.toUtc().toIso8601String(),
+        'overallStatus': overallStatus,
+        'score': score,
+        'openCount': openCount,
+        'findingsCount': findingsCount,
+        'findings': findings.map((f) => f.toJson()).toList(),
+        'notChecked': notChecked.map((n) => n.toJson()).toList(),
+        'coverage': coverage.toJson(),
+        'cancelled': cancelled,
+        'findingsTruncated': findingsTruncated,
+      };
 
   factory DeviceScanResult.fromJson(Map<String, dynamic> json) {
     final findings = _objects(json['findings']).map(DeviceFinding.fromJson).toList();

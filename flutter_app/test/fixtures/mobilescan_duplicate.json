@@ -1,0 +1,58 @@
+{
+  "duplicate": true,
+  "scan": {
+    "id": "443bc1c5-57ff-4697-9b2a-e90eb24cd99a",
+    "scanId": "443bc1c5-57ff-4697-9b2a-e90eb24cd99a",
+    "clientScanId": "mobile-1796724002000",
+    "mode": "mobile_audit",
+    "deviceType": "android",
+    "startedAt": "2026-12-08T10:00:00.000Z",
+    "finishedAt": "2026-12-08T10:00:02.000Z",
+    "overallStatus": "at_risk",
+    "score": 85,
+    "openCount": 1,
+    "findings": [
+      {
+        "id": "443bc1c5-1",
+        "category": "settings",
+        "severity": "medium",
+        "title": "Developer options are on",
+        "reason": "USB debugging lets a connected computer read this phone.",
+        "evidence": "SafeDevice.isDevelopmentModeEnable == true",
+        "steps": [
+          "Turn off developer options in Settings."
+        ],
+        "guide": null,
+        "targetPath": null,
+        "pid": null,
+        "exe": null,
+        "sha256": null,
+        "runningPids": [],
+        "allowedActions": [],
+        "dismissed": false,
+        "resolved": null
+      }
+    ],
+    "notChecked": [
+      {
+        "id": "mobile-os-patch",
+        "title": "OS patch level",
+        "reason": "Not exposed on this device."
+      }
+    ],
+    "coverage": {
+      "roots": [
+        "device_integrity",
+        "auth_posture",
+        "os_patch"
+      ],
+      "filesScanned": 3,
+      "permissionSkipped": 0,
+      "protectedSkipped": 0,
+      "truncated": false,
+      "stopReason": null
+    },
+    "cancelled": false,
+    "findingsTruncated": false
+  }
+}
