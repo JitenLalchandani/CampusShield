@@ -1,3 +1,4 @@
+import 'package:app_settings/app_settings.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -583,6 +584,7 @@ class _ResultCard extends StatelessWidget {
             ...result.findings.map((finding) => _FindingTile(
                   finding: finding,
                   busy: busyFinding == finding.id,
+                isMobile: result.deviceType == 'android' || result.deviceType == 'ios',
                   onAct: (action) => onAct(finding, action),
                 )),
         ],
@@ -592,11 +594,17 @@ class _ResultCard extends StatelessWidget {
 }
 
 class _FindingTile extends StatelessWidget {
-  const _FindingTile({required this.finding, required this.busy, required this.onAct});
+  const _FindingTile({
+    required this.finding,
+    required this.busy,
+    required this.onAct,
+    this.isMobile = false,
+  });
 
   final DeviceFinding finding;
   final bool busy;
   final void Function(String action) onAct;
+  final bool isMobile;
 
   @override
   Widget build(BuildContext context) {
@@ -626,19 +634,28 @@ class _FindingTile extends StatelessWidget {
             Text(finding.targetPath!, style: const TextStyle(color: CsColors.faint, fontSize: 11.5)),
           if (finding.isGuided && finding.steps.isNotEmpty)
             ...finding.steps.map((s) => Text('• $s', style: const TextStyle(color: CsColors.muted, fontSize: 12.5))),
-          if (finding.isOpen && actions.isNotEmpty) ...[
+          if (finding.isOpen && (actions.isNotEmpty || isMobile)) ...[
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: actions
-                  .map((action) => BusyButton(
-                        label: _actionLabel(action),
-                        busy: busy,
-                        filled: action == 'quarantine',
-                        onPressed: () => onAct(action),
-                      ))
-                  .toList(),
+              children: [
+                ...actions.map((action) => BusyButton(
+                      label: _actionLabel(action),
+                      busy: busy,
+                      filled: action == 'quarantine',
+                      onPressed: () => onAct(action),
+                    )),
+                if (isMobile)
+                  BusyButton(
+                    label: 'Open Security Settings',
+                    busy: false,
+                    filled: true,
+                    onPressed: () => AppSettings.openAppSettings(
+                      type: AppSettingsType.security,
+                    ),
+                  ),
+              ],
             ),
           ],
         ],
