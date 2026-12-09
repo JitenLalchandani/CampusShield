@@ -64,7 +64,7 @@ DeviceScanResult localAudit() => DeviceScanResult(
 http.Response json(String name, [int status = 200]) =>
     http.Response(raw(name), status, headers: {'content-type': 'application/json'});
 
-ApiClient clientFor(MockClient mock) =>
+ApiClient clientFor(http.Client mock) =>
     ApiClient(httpClient: mock)..configure(baseUrl: 'http://127.0.0.1:3999');
 
 void main() {
