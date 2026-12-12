@@ -334,7 +334,7 @@ function build(dataDir, overrides = {}) {
     scanner,
     dataDir,
     platform: "linux",
-    scanEnv: { home, tmp, env: {} },
+    scanEnv: { home, tmp, env: {}, systemTemp: [] }, // never read the shared /tmp: parallel test files would flag each other's fixtures
     drives: async () => ({ ok: true, drives: [], reason: null }),
     processes: async () => ({ supported: true, processes: [], error: null }),
     collectNetwork: async () => ({ connections: { supported: true, list: [] }, listeners: { supported: true, list: [] }, firewall: { known: true, on: true }, dns: { known: true, servers: [] } }),

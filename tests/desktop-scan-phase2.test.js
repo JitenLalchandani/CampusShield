@@ -259,7 +259,7 @@ function memberCtx(dataDir) {
   const tmp = path.join(dataDir, "sandbox-tmp");
   fsSync.mkdirSync(home, { recursive: true });
   fsSync.mkdirSync(tmp, { recursive: true });
-  return { home, tmp, env: {} };
+  return { home, tmp, env: {}, systemTemp: [] }; // never read the shared /tmp: parallel test files would flag each other's fixtures
 }
 
 function build(dataDir, store, { acl, ...overrides } = {}) {

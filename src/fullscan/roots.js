@@ -40,8 +40,12 @@ function applicationFolders(platform, env) {
   return ["/opt", "/usr/local/bin"];
 }
 
-function tempFolders(platform, tmp) {
-  return platform === "win32" ? [tmp] : [...new Set([tmp, "/tmp", "/var/tmp"])];
+const SYSTEM_TEMP = ["/tmp", "/var/tmp"];
+
+// `systemTemp` is the shared, system-wide temp folders. Production always uses the defaults; tests pass [] so a
+// scan only reads their own sandbox and never another process's files in the real /tmp.
+function tempFolders(platform, tmp, systemTemp = SYSTEM_TEMP) {
+  return platform === "win32" ? [tmp] : [...new Set([tmp, ...systemTemp])];
 }
 
 // Drops duplicates and folders that sit inside another root, so no file is read twice.
@@ -82,7 +86,8 @@ function scanRootsFor({
   tmp = os.tmpdir(),
   env = process.env,
   drives = [],
-  customRoots = []
+  customRoots = [],
+  systemTemp = SYSTEM_TEMP
 } = {}) {
   if (mode !== "quick" && mode !== "full") {
     throw Object.assign(new Error("mode must be quick or full."), { statusCode: 400 });
@@ -91,8 +96,8 @@ function scanRootsFor({
   const startup = startupFolders(platform, home, env);
   const base =
     mode === "quick"
-      ? [path.join(home, "Downloads"), path.join(home, "Desktop"), ...tempFolders(platform, tmp), ...startup]
-      : [home, ...applicationFolders(platform, env), ...drives, ...startup, ...tempFolders(platform, tmp)];
+      ? [path.join(home, "Downloads"), path.join(home, "Desktop"), ...tempFolders(platform, tmp, systemTemp), ...startup]
+      : [home, ...applicationFolders(platform, env), ...drives, ...startup, ...tempFolders(platform, tmp, systemTemp)];
 
   const roots = collapse([...base, ...cleanCustomRoots(customRoots)]);
   const protectedRoots = roots.filter(item => isProtectedPath(item, platform));
